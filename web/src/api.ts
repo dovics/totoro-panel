@@ -6,7 +6,17 @@ export type Server = {
   host?: string | null;
   port?: number | null;
   username?: string | null;
+  authMode?: "ssh-config" | "password" | "private-key";
+  hasSecret?: boolean;
+  secretFingerprint?: string | null;
   notes?: string | null;
+};
+
+/** Secret material as sent in create/update bodies (plaintext, never read back). */
+export type ServerSecretInput = {
+  password?: string;
+  privateKey?: string;
+  passphrase?: string;
 };
 
 export type Inbound = {
