@@ -7,12 +7,36 @@ import { servers, inbounds } from "../db/schema";
 import { newId } from "../lib/auth";
 import { actorFrom, recordAudit } from "../lib/audit";
 import { sshTest } from "../lib/ssh";
+import {
+  validateSecret,
+  sealSecret,
+  type ServerAuthMode,
+} from "../lib/server-secrets";
 
 /**
  * Server registry (stage 1). `type='local'` is the panel-managed local
  * sing-box used by M2a-2; `type='ssh'` servers are registered and can be
  * reach-tested, remote deploy comes in stage 4.
+ *
+ * Credentials (HYPE-93): `authMode` selects 'ssh-config' (legacy local
+ * OpenSSH setup), 'password' or 'private-key'. Secrets are accepted in the
+ * create/update body only, sealed with AES-256-GCM before they touch the
+ * database, and never returned — responses carry the masked fingerprint.
  */
+
+const AUTH_MODES = ["ssh-config", "password", "private-key"] as const;
+
+/** Form-shaped secret (plaintext); re-used by create and update validators. */
+function secretShape() {
+  return z
+    .object({
+      password: z.string().max(1000).optional(),
+      privateKey: z.string().max(64_000).optional(),
+      passphrase: z.string().max(1000).optional(),
+    })
+    .optional()
+    .nullable();
+}
 
 const serverCreate = z.object({
   name: z.string().min(1).max(100),
@@ -21,18 +45,107 @@ const serverCreate = z.object({
   host: z.string().max(255).optional().nullable(),
   port: z.number().int().min(1).max(65535).optional().nullable(),
   username: z.string().max(100).optional().nullable(),
-  authMode: z.enum(["ssh-config"]).default("ssh-config"),
+  authMode: z.enum(AUTH_MODES).default("ssh-config"),
+  secret: secretShape(),
   notes: z.string().max(2000).optional().nullable(),
 });
 
-const serverUpdate = serverCreate.partial().omit({ type: true });
+const serverUpdate = z
+  .object({
+    name: z.string().min(1).max(100).optional(),
+    publicHost: z.string().min(1).optional(),
+    host: z.string().max(255).optional().nullable(),
+    port: z.number().int().min(1).max(65535).optional().nullable(),
+    username: z.string().max(100).optional().nullable(),
+    authMode: z.enum(AUTH_MODES).optional(),
+    secret: secretShape(),
+    /** Explicit credential clear (back to ssh-config mode). */
+    clearSecret: z.boolean().optional(),
+    notes: z.string().max(2000).optional().nullable(),
+  })
+  .refine(
+    (v) => !(v.clearSecret && v.secret && (v.secret.password || v.secret.privateKey)),
+    { message: "clearSecret 与 secret 不能同时提供" },
+  );
+
+/** Response shape: secrets replaced by the masked fingerprint. */
+function publicRow(row: typeof servers.$inferSelect) {
+  const { secretEnc: _drop, ...rest } = row;
+  return { ...rest, hasSecret: row.secretEnc != null };
+}
+
+type SecretPatch = {
+  authMode?: ServerAuthMode;
+  secretEnc?: string | null;
+  secretFingerprint?: string | null;
+};
+
+/**
+ * Resolve the credential columns for create/update from the request body.
+ * `existing` is the current row (update path); undefined on create.
+ */
+function resolveSecretFields(
+  body: {
+    authMode?: ServerAuthMode;
+    secret?: { password?: string; privateKey?: string; passphrase?: string } | null;
+    clearSecret?: boolean;
+  },
+  existing?: typeof servers.$inferSelect,
+): { fields: Partial<typeof servers.$inferInsert>; error?: string } {
+  const currentMode = (existing?.authMode ?? "ssh-config") as ServerAuthMode;
+  const mode = (body.authMode ?? currentMode) as ServerAuthMode;
+
+  if (mode === "ssh-config") {
+    return { fields: { authMode: "ssh-config", secretEnc: null, secretFingerprint: null } };
+  }
+
+  const provided = body.secret;
+  const hasNewInput = !!(
+    body.clearSecret === false &&
+    existing?.secretEnc &&
+    (body.secret === undefined || body.secret === null)
+  );
+  if (body.clearSecret) {
+    return { fields: { authMode: "ssh-config", secretEnc: null, secretFingerprint: null } };
+  }
+
+  if (hasNewInput) {
+    // Edit form left the secret blank: keep the stored one.
+    return { fields: { authMode: mode } };
+  }
+
+  if (!hasNewInput && (!body.secret || (!body.secret.password && !body.secret.privateKey))) {
+    // No new secret provided.
+    if (!existing) {
+      return { fields: { authMode: mode }, error: "请在表单中填写密码或私钥" };
+    }
+    if (existing.secretEnc && mode === currentMode) {
+      // unchanged mode + stored secret -> keep it (update of other fields)
+      return { fields: { authMode: mode } };
+    }
+    if (existing.secretEnc && mode !== currentMode) {
+      // switching modes without new material would orphan the old secret
+      return { fields: { authMode: mode }, error: "切换认证方式后请重新填写凭证" };
+    }
+    return { fields: { authMode: mode }, error: "请在表单中填写凭证" };
+  }
+
+  const validated = validateSecret(mode, body.secret);
+  if (!validated) {
+    return {
+      fields: { authMode: mode },
+      error: mode === "password" ? "请填写密码" : "请填写私钥",
+    };
+  }
+  return { fields: sealSecret(validated) };
+}
 
 export function serverRoutes() {
   const routes = new Hono();
 
-  routes.get("/", async (c) => {
+  routes.get("/", (c) => {
     const rows = getDb().select().from(servers).orderBy(servers.createdAt).all();
-    return c.json(rows);
+    return c.json(rows.map(publicRow));
   });
 
   routes.post("/", zValidator("json", serverCreate), async (c) => {
@@ -44,37 +157,83 @@ export function serverRoutes() {
     if (body.type === "ssh" && !body.host) {
       return c.json({ error: "SSH 服务器必须填写主机（别名或 IP）" }, 400);
     }
+    const { fields, error } = resolveSecretFields(body);
+    if (error) return c.json({ error }, 400);
     const [row] = await db
       .insert(servers)
-      .values({ id: newId(), ...body })
+      .values({ id: newId(), ...body, ...fields })
       .returning();
     recordAudit({
       actor: actorFrom(c),
       action: "server.create",
       target: `server:${row.id}`,
-      detail: `name=${row.name} type=${row.type} host=${row.host ?? "-"} port=${row.port ?? "-"}`,
+      detail: `name=${row.name} type=${row.type} host=${row.host ?? "-"} port=${row.port ?? "-"} auth=${row.authMode}${row.secretFingerprint ? ` fingerprint=${row.secretFingerprint}` : ""}`,
       ip: c.req.header("x-forwarded-for") ?? null,
     });
-    return c.json(row, 201);
+    if (row.secretEnc) {
+      recordAudit({
+        actor: actorFrom(c),
+        action: "server.credential.set",
+        target: `server:${row.id}`,
+        detail: `认证方式=${row.authMode} 指纹=${row.secretFingerprint ?? "-"}`,
+        ip: c.req.header("x-forwarded-for") ?? null,
+      });
+    }
+    return c.json(publicRow(row), 201);
   });
 
   routes.patch("/:id", zValidator("json", serverUpdate), async (c) => {
+    const body = c.req.valid("json");
     const db = getDb();
+    const id = c.req.param("id");
+    const [current] = db.select().from(servers).where(eq(servers.id, id)).all();
+    if (!current) return c.json({ error: "服务器不存在" }, 404);
+
+    const { fields, error } = resolveSecretFields(body, current);
+    if (error) return c.json({ error }, 400);
+
     const [row] = await db
       .update(servers)
-      .set({ ...c.req.valid("json"), updatedAt: new Date().toISOString() })
-      .where(eq(servers.id, c.req.param("id")))
+      .set({
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.publicHost !== undefined ? { publicHost: body.publicHost } : {}),
+        ...(body.host !== undefined ? { host: body.host } : {}),
+        ...(body.port !== undefined ? { port: body.port } : {}),
+        ...(body.username !== undefined ? { username: body.username } : {}),
+        ...(body.notes !== undefined ? { notes: body.notes } : {}),
+        ...fields,
+        updatedAt: new Date().toISOString(),
+      })
+      .where(eq(servers.id, id))
       .returning()
       .all();
-    if (!row) return c.json({ error: "服务器不存在" }, 404);
+    const updated = row ?? null;
+    if (!updated) return c.json({ error: "服务器不存在" }, 404);
     recordAudit({
       actor: actorFrom(c),
       action: "server.update",
-      target: `server:${row.id}`,
-      detail: `name=${row.name}`,
+      target: `server:${id}`,
+      detail: `name=${updated.name}`,
       ip: c.req.header("x-forwarded-for") ?? null,
     });
-    return c.json(row);
+    if (updated.secretEnc && updated.secretEnc !== current.secretEnc) {
+      recordAudit({
+        actor: actorFrom(c),
+        action: "server.credential.set",
+        target: `server:${id}`,
+        detail: `认证方式=${updated.authMode} 指纹=${updated.secretFingerprint ?? "-"}`,
+        ip: c.req.header("x-forwarded-for") ?? null,
+      });
+    } else if (body.clearSecret) {
+      recordAudit({
+        actor: actorFrom(c),
+        action: "server.credential.cleared",
+        target: `server:${id}`,
+        detail: `凭证已清除，回到 ssh-config 模式`,
+        ip: c.req.header("x-forwarded-for") ?? null,
+      });
+    }
+    return c.json(publicRow(updated));
   });
 
   routes.delete("/:id", async (c) => {
@@ -125,11 +284,16 @@ export function serverRoutes() {
       return c.json({ error: "仅 SSH 类型服务器支持连接测试" }, 400);
     }
     if (!row.host) return c.json({ error: "未配置 SSH 主机" }, 400);
+    if (row.authMode !== "ssh-config" && !row.secretEnc) {
+      return c.json({ error: "未存储凭证，请先在编辑页填写" }, 400);
+    }
 
     const result = await sshTest({
       host: row.host,
       port: row.port ?? 22,
       username: row.username ?? "root",
+      authMode: row.authMode as ServerAuthMode,
+      secretEnc: row.secretEnc,
     });
 
     db.update(servers)

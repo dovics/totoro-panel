@@ -16,6 +16,7 @@ import {
   type RemoteServerRow,
 } from "../singbox/remote-deploy";
 import { snapshotRevision } from "../singbox/revisions";
+import type { ServerAuthMode } from "../lib/server-secrets";
 
 /**
  * Remote server operations (stage 4, HYPE-85). Every route SSHes to the
@@ -58,6 +59,8 @@ async function loadSshServer(id: string): Promise<{ server: RemoteServerRow } | 
       host: row.host,
       port: row.port,
       username: row.username,
+      authMode: row.authMode as ServerAuthMode,
+      secretEnc: row.secretEnc,
     },
   };
 }

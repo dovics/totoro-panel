@@ -12,6 +12,8 @@ export type PanelDatabase = ReturnType<typeof drizzle>;
 const EXPECTED_COLUMNS: Record<string, Array<{ name: string; ddl: string }>> = {
   servers: [
     { name: "auth_mode", ddl: "ALTER TABLE servers ADD COLUMN auth_mode TEXT NOT NULL DEFAULT 'ssh-config'" },
+    { name: "secret_enc", ddl: "ALTER TABLE servers ADD COLUMN secret_enc TEXT" },
+    { name: "secret_fingerprint", ddl: "ALTER TABLE servers ADD COLUMN secret_fingerprint TEXT" },
     { name: "last_test_at", ddl: "ALTER TABLE servers ADD COLUMN last_test_at TEXT" },
     { name: "last_test_ok", ddl: "ALTER TABLE servers ADD COLUMN last_test_ok INTEGER" },
     { name: "last_test_message", ddl: "ALTER TABLE servers ADD COLUMN last_test_message TEXT" },

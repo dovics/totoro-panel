@@ -14,10 +14,15 @@ export const servers = sqliteTable("servers", {
   username: text("username"),
   /**
    * 'ssh-config' = resolve host via the local ~/.ssh/config (aliases and
-   * keys are picked up by ssh2 from the user's own config). Stage 1
-   * supports only this mode; stored credentials come in a later stage.
+   * keys are picked up by ssh2 from the user's own config); 'password' and
+   * 'private-key' authenticate with the panel-stored encrypted secret
+   * (secret_enc). See lib/server-secrets.ts.
    */
   authMode: text("auth_mode").notNull().default("ssh-config"),
+  /** AES-256-GCM JSON secret ({password} | {privateKey, passphrase?}). */
+  secretEnc: text("secret_enc"),
+  /** Masked fingerprint for list/edit views — never the plaintext. */
+  secretFingerprint: text("secret_fingerprint"),
   notes: text("notes"),
   createdAt: text("created_at")
     .notNull()

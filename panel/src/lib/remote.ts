@@ -2,13 +2,17 @@ import { Client, type ClientChannel, type ConnectConfig } from "ssh2";
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { buildConnectOpts } from "./ssh";
+import type { ServerAuthMode } from "./server-secrets";
 
 /**
  * Remote command execution over SSH (stage 4, HYPE-85).
  *
- * Reuses the same resolution rules as lib/ssh.ts (stage 1 test): the local
- * OpenSSH setup — host aliases from ~/.ssh/config, agent or identity files.
- * The panel never stores private keys; it borrows the operator's own.
+ * Connection options come from the shared `buildConnectOpts` (lib/ssh.ts):
+ * servers either borrow the local OpenSSH setup (`auth_mode='ssh-config'`:
+ * host aliases from ~/.ssh/config, agent or identity files — the panel
+ * never stores anything) or authenticate with the panel-stored encrypted
+ * password / private key.
  *
  * Every remote command executed through here is returned to the caller so
  * routes can write it into the audit log (action + command + output).
@@ -18,6 +22,9 @@ export type RemoteTarget = {
   host: string;
   port: number;
   username: string;
+  authMode?: ServerAuthMode;
+  /** Ciphertext from servers.secret_enc for password/private-key modes. */
+  secretEnc?: string | null;
 };
 
 export type ExecResult = {
@@ -97,21 +104,9 @@ export function resolveRemoteTarget(target: RemoteTarget): RemoteTarget & { iden
 }
 
 function connectOpts(target: RemoteTarget): ConnectConfig {
-  const resolved = resolveRemoteTarget(target);
-  const opts: ConnectConfig = {
-    host: resolved.host,
-    port: resolved.port,
-    username: resolved.username,
-    readyTimeout: 12_000,
-    tryKeyboard: false,
-  };
-  if (process.env.SSH_AUTH_SOCK) {
-    opts.agent = process.env.SSH_AUTH_SOCK;
-  }
-  if (resolved.identityFiles.length) {
-    opts.privateKey = readFileSync(resolved.identityFiles[0]!, "utf8");
-  }
-  return opts;
+  // Delegates to the shared builder: ssh-config keeps the alias resolution
+  // below, password/private-key inject the decrypted stored secret.
+  return buildConnectOpts(target, { readyTimeout: 12_000 });
 }
 
 type Connection = {
