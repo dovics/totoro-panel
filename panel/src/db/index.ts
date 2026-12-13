@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { DDL } from "./ddl";
+import { DEFAULT_ROUTE_RULES } from "../sub/profile";
 
 export type PanelDatabase = ReturnType<typeof drizzle>;
 
@@ -22,6 +23,9 @@ const EXPECTED_COLUMNS: Record<string, Array<{ name: string; ddl: string }>> = {
   sessions: [
     { name: "ip", ddl: "ALTER TABLE sessions ADD COLUMN ip TEXT" },
   ],
+  sub_tokens: [
+    { name: "profile_id", ddl: "ALTER TABLE sub_tokens ADD COLUMN profile_id TEXT" },
+  ],
 };
 
 function applyColumnMigrations(sqlite: InstanceType<typeof Database>) {
@@ -40,7 +44,33 @@ function applyColumnMigrations(sqlite: InstanceType<typeof Database>) {
   }
 }
 
+/**
+ * Create the built-in default route profile on first boot after the
+ * sub_profiles table exists. Rules mirror the pre-HYPE-95 hard-coded
+ * template exactly, so existing subscriptions render identically.
+ */
+function ensureDefaultSubProfile(sqlite: InstanceType<typeof Database>) {
+  const existing = sqlite
+    .query<{ n: number }, []>("SELECT count(*) AS n FROM sub_profiles")
+    .get();
+  if (Number(existing?.n ?? 0) > 0) return;
+  sqlite.run(
+    `INSERT INTO sub_profiles (id, name, is_default, route_rules, final_outbound, options, builtin, created_at, updated_at)
+     VALUES (?, ?, 1, ?, 'PROXY', ?, 1, ?, ?)`,
+    [
+      "profile-default",
+      "默认（国内直连）",
+      JSON.stringify(DEFAULT_ROUTE_RULES),
+      JSON.stringify({ geositeCnDirect: true, blockAds: false, clashApi: true }),
+      new Date().toISOString(),
+      new Date().toISOString(),
+    ],
+  );
+  console.log("[db] built-in default sub profile created");
+}
+
 let db: PanelDatabase | null = null;
+let sqliteRef: InstanceType<typeof Database> | null = null;
 
 export function getDb(): PanelDatabase {
   if (db) return db;
@@ -52,5 +82,14 @@ export function getDb(): PanelDatabase {
   sqlite.exec(DDL);
   applyColumnMigrations(sqlite);
   db = drizzle(sqlite, { casing: "snake_case" });
+  // after drizzle init so helpers can use getDb() if they ever need to
+  ensureDefaultSubProfile(sqlite);
+  sqliteRef = sqlite;
   return db;
+}
+
+/** Raw sqlite handle (rare low-level migrations). */
+export function rawSqlite(): InstanceType<typeof Database> {
+  if (!sqliteRef) getDb();
+  return sqliteRef!;
 }

@@ -232,6 +232,59 @@ export type AuditPage = {
   limit: number;
 };
 
+// ---- subscription route profiles (HYPE-95) ----------------------------------
+
+export type SubRouteRule = {
+  match: "domain_suffix" | "domain" | "domain_keyword" | "ip_cidr" | "geosite" | "geoip";
+  value: string;
+  outbound: "direct" | "PROXY" | "block";
+};
+
+export type SubProfileOptions = {
+  geositeCnDirect?: boolean;
+  blockAds?: boolean;
+  clashApi?: boolean;
+};
+
+export type SubProfile = {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  builtin: boolean;
+  routeRules: SubRouteRule[];
+  finalOutbound: "direct" | "PROXY" | "block";
+  options: SubProfileOptions;
+  tokenCount: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type SubTokenRow = {
+  id: string;
+  userId: string;
+  tokenTail: string;
+  lastUserAgent: string | null;
+  lastAccessAt: string | null;
+  accessCount: number;
+  profileId: string | null;
+  createdAt: string;
+  username: string | null;
+  userEnabled: boolean;
+  userExpired: boolean;
+};
+
+export type SubAccessLog = {
+  id: number;
+  tokenId: string | null;
+  outcome: string;
+  format: string;
+  ip: string | null;
+  userAgent: string | null;
+  createdAt: string;
+  tokenTail: string | null;
+  username: string | null;
+};
+
 // ---- traffic statistics & quota (stage 6, HYPE-87) ---------------------------
 
 export type QuotaUsageInfo = {
@@ -572,6 +625,43 @@ export const api = {
     req<ServerMetricsReply>("GET", `/api/servers/${id}/metrics?hours=${hours}`),
   statsStatus: (id: string) =>
     req<{ serverId: string; sampler: SamplerStatus }>("GET", `/api/servers/${id}/stats-status`),
+
+  // subscription route profiles (HYPE-95)
+  subProfiles: () =>
+    req<{ profiles: SubProfile[]; templates: { key: string; label: string }[] }>(
+      "GET",
+      "/api/sub-profiles",
+    ),
+  createSubProfile: (body: Partial<SubProfile>) =>
+    req<{ profile: SubProfile }>("POST", "/api/sub-profiles", body),
+  updateSubProfile: (id: string, body: Partial<SubProfile>) =>
+    req<{ profile: SubProfile }>("PATCH", `/api/sub-profiles/${id}`, body),
+  deleteSubProfile: (id: string) =>
+    req<{ ok: boolean }>("DELETE", `/api/sub-profiles/${id}`),
+  resetSubProfile: (id: string) =>
+    req<{ profile: SubProfile }>("POST", `/api/sub-profiles/${id}/reset`),
+
+  // subscription tokens (HYPE-89 + HYPE-95 profile binding)
+  subTokens: () =>
+    req<{
+      baseHost: string;
+      tokens: SubTokenRow[];
+    }>("GET", "/api/subs"),
+  issueSubToken: (userId: string, profileId?: string | null) =>
+    req<{ token: SubTokenRow; subUrl: string }>(
+      "POST",
+      "/api/subs",
+      profileId ? { userId, profileId } : { userId },
+    ),
+  rotateSubToken: (id: string) =>
+    req<{ token: SubTokenRow; subUrl: string }>("POST", `/api/subs/${id}/rotate`),
+  revokeSubToken: (id: string) => req<{ ok: boolean }>("DELETE", `/api/subs/${id}`),
+  setSubTokenProfile: (id: string, profileId: string | null) =>
+    req<{ ok: boolean; profileId: string | null }>("PATCH", `/api/subs/${id}`, {
+      profileId,
+    }),
+  subAccessLogs: (limit = 100) =>
+    req<{ items: SubAccessLog[] }>("GET", `/api/subs/access-logs?limit=${limit}`),
 
   // logs (M3-3)
   logStatus: (serverId: string) =>
