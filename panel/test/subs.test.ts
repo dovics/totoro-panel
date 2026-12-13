@@ -264,6 +264,28 @@ describe("subscription formats unit", () => {
     expect(types).toContain("vless");
   });
 
+  test("singbox config is 1.14-compatible: no legacy dns/geosite keys", () => {
+    const { body } = renderSingbox({ nodes: [node], user });
+    const parsed = JSON.parse(body);
+    // legacy DNS server format (address) was removed in sing-box 1.14
+    for (const s of parsed.dns.servers) {
+      expect(s.address).toBeUndefined();
+      expect(s.type).toBe("local");
+    }
+    // legacy geosite route matcher (db removed in 1.12) becomes a rule_set ref
+    const ruleSets = parsed.route.rule_set.map((rs: { tag: string }) => rs.tag);
+    expect(ruleSets).toContain("geosite-cn");
+    const geositeRule = parsed.route.rules.find((r: Record<string, unknown>) => "geosite" in r);
+    expect(geositeRule).toBeUndefined();
+    const cnRule = parsed.route.rules.find(
+      (r: { rule_set?: string[] }) => Array.isArray(r.rule_set) && r.rule_set.includes("geosite-cn"),
+    );
+    expect(cnRule.outbound).toBe("direct");
+    // rule_set urls point at the sing-geosite rule-set branch (.srs binary)
+    const cnSet = parsed.route.rule_set.find((rs: { tag: string }) => rs.tag === "geosite-cn");
+    expect(cnSet.url).toBe("https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/cn.srs");
+  });
+
   test("v2ray base64 decodes to URI list", () => {
     const { body } = renderV2ray({ nodes: [node], user });
     const decoded = Buffer.from(body, "base64").toString("utf8");

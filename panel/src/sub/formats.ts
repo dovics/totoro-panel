@@ -5,7 +5,6 @@ import {
   effectiveRulesForProfile,
   clashMatchOf,
   singboxMatchOf,
-  DEFAULT_ROUTE_RULES,
   resolveProfile,
 } from "./profile";
 
@@ -372,10 +371,30 @@ export function renderSingbox(payload: SubPayload, opts?: SubRouteOptions): { bo
   const plan = routePlan(opts);
   const hasBlock = plan.rules.some((r) => r.outbound === "block");
   const blockOutbound = hasBlock ? [{ type: "block", tag: "block" }] : [];
+
+  // geosite/geoip matchers were removed from sing-box 1.12+; they become
+  // references to remote .srs rule-sets declared below (deduplicated)
+  const ruleSets: Array<{ type: "remote"; tag: string; format: "binary"; url: string; download_detour: string }> = [];
+  const geositeTag = (value: string) => `geosite-${value}`;
+  for (const rule of plan.rules) {
+    if (rule.match === "geosite") {
+      const tag = geositeTag(rule.value);
+      if (!ruleSets.some((rs) => rs.tag === tag)) {
+        ruleSets.push({
+          type: "remote",
+          tag,
+          format: "binary",
+          url: `https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/${rule.value}.srs`,
+          download_detour: "PROXY",
+        });
+      }
+    }
+  }
+
   const config = {
     log: { level: "info", timestamp: true },
     dns: {
-      servers: [{ tag: "local", address: "local" }],
+      servers: [{ tag: "local", type: "local" }],
     },
     inbounds: [
       { type: "tun", tag: "tun-in", interface_name: "tun0", address: ["172.19.0.1/30"], auto_route: true, strict_route: true },
@@ -392,15 +411,7 @@ export function renderSingbox(payload: SubPayload, opts?: SubRouteOptions): { bo
         { ip_is_private: true, outbound: "direct" },
         ...plan.rules.map(singboxRuleOut).filter((r): r is Record<string, unknown> => !!r),
       ],
-      rule_set: [
-        {
-          type: "remote",
-          tag: "geosite-cn",
-          format: "binary",
-          url: "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
-          download_detour: "PROXY",
-        },
-      ],
+      rule_set: ruleSets,
       final: plan.final,
       auto_detect_interface: true,
     },
@@ -450,6 +461,13 @@ function routePlan(opts?: SubRouteOptions): {
 
 /** Map an abstract rule to a sing-box route rule object; null = skip. */
 function singboxRuleOut(rule: SubRouteRule): Record<string, unknown> | null {
+  // sing-box 1.12 removed the built-in geosite database: geosite:cn becomes
+  // a rule_set reference declared in route.rule_set (see renderSingbox).
+  // geoip private/cn stay native (built-in geoip db is still supported);
+  // other geoip values likewise map natively.
+  if (rule.match === "geosite") {
+    return { rule_set: [`geosite-${rule.value}`], outbound: rule.outbound };
+  }
   const match = singboxMatchOf(rule.match);
   if (!match) return null;
   if (match === "rule_set") return { rule_set: [rule.value], outbound: rule.outbound };

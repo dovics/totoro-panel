@@ -81,7 +81,16 @@ describe("sub profiles: bootstrap default", () => {
     expect(JSON.parse(legacy.body)).toEqual(JSON.parse(viaProfile.body));
     expect(JSON.parse(viaProfile.body).route.rules).toEqual([
       { ip_is_private: true, outbound: "direct" },
-      { geosite: "cn", outbound: "direct" },
+      { rule_set: ["geosite-cn"], outbound: "direct" },
+    ]);
+    expect(JSON.parse(viaProfile.body).route.rule_set).toEqual([
+      {
+        type: "remote",
+        tag: "geosite-cn",
+        format: "binary",
+        url: "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/cn.srs",
+        download_detour: "PROXY",
+      },
     ]);
     expect(JSON.parse(viaProfile.body).route.final).toBe("PROXY");
 
@@ -246,7 +255,7 @@ describe("sub profiles: render integration", () => {
     expect(parsed.route.rules).toEqual([
       { ip_is_private: true, outbound: "direct" },
       { domain_suffix: ".internal", outbound: "direct" },
-      { geosite: "cn", outbound: "direct" },
+      { rule_set: ["geosite-cn"], outbound: "direct" },
       { ip_cidr: ["10.0.0.0/8"], outbound: "PROXY" },
     ]);
     expect(parsed.route.final).toBe("PROXY");
@@ -266,8 +275,11 @@ describe("sub profiles: render integration", () => {
     const { body } = renderSingbox(payload, { profile: resolved });
     const parsed = JSON.parse(body);
     expect(parsed.outbounds.some((o: { type: string; tag: string }) => o.type === "block" && o.tag === "block")).toBe(true);
-    expect(parsed.route.rules[1]).toEqual({ geosite: "category-ads-all", outbound: "block" });
-    expect(parsed.route.rules[2]).toEqual({ geosite: "cn", outbound: "direct" });
+    expect(parsed.route.rules[1]).toEqual({ rule_set: ["geosite-category-ads-all"], outbound: "block" });
+    expect(parsed.route.rules[2]).toEqual({ rule_set: ["geosite-cn"], outbound: "direct" });
+    const setTags = parsed.route.rule_set.map((rs: { tag: string }) => rs.tag);
+    expect(setTags).toContain("geosite-category-ads-all");
+    expect(setTags).toContain("geosite-cn");
 
     const clash = renderClash(payload, { profile: resolved });
     expect(clash.body).toContain("REJECT");
@@ -356,7 +368,7 @@ describe("sub profiles: token binding", () => {
     const res = await app.request(`http://localhost:5800${subUrlPath}?target=singbox`);
     const parsed = JSON.parse(await res.text());
     expect(parsed.route.rules).not.toContainEqual({ domain_suffix: ".bindtest", outbound: "direct" });
-    expect(parsed.route.rules).toContainEqual({ geosite: "cn", outbound: "direct" });
+    expect(parsed.route.rules).toContainEqual({ rule_set: ["geosite-cn"], outbound: "direct" });
   });
 
   test("binding to a deleted profile falls back to default", async () => {
@@ -426,7 +438,7 @@ describe("sub profiles: renderer robustness", () => {
     const parsed = JSON.parse(body);
     expect(parsed.route.rules).toEqual([
       { ip_is_private: true, outbound: "direct" },
-      { geosite: "cn", outbound: "direct" },
+      { rule_set: ["geosite-cn"], outbound: "direct" },
     ]);
     expect(warnings.length).toBeGreaterThanOrEqual(2);
   });
