@@ -134,6 +134,25 @@ export type ImportApplyReply = {
   error?: string;
 };
 
+// ---- bootstrap wizard progress ------------------------------------------------
+
+export type ProgressStepView = { step: string; ok: boolean; detail: string; at: string };
+
+export type BootstrapProgress = {
+  serverId: string;
+  status: "running" | "done" | "error";
+  startedAt: string;
+  finishedAt: string | null;
+  message: string | null;
+  steps: ProgressStepView[];
+};
+
+export type BootstrapProgressReply = {
+  ok: boolean;
+  running: boolean;
+  progress: BootstrapProgress | null;
+};
+
 // ---- live monitoring (M3-1) --------------------------------------------------
 
 export type TunnelState = {
@@ -489,6 +508,8 @@ export const api = {
       bootstrapped: boolean;
       protocols: { vless: boolean; hysteria2: boolean };
     }>("GET", `/api/servers-config/${id}/bootstrap-state`),
+  bootstrapProgress: (id: string) =>
+    req<BootstrapProgressReply>("GET", `/api/servers-config/${id}/bootstrap-progress`),
   bootstrap: (
     id: string,
     body: {

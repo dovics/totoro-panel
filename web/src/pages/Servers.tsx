@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import type { BootstrapProgress } from "../api";
 import { useServers, TestBadge, type ServerRow } from "../servers";
 
 /** Full-screen guided setup shown until the first admin account exists. */
@@ -141,12 +142,30 @@ function stepLabel(step: string): string {
   return STEP_LABEL[step] ?? step;
 }
 
+/**
+ * Label of the step currently being worked on: the first step of the
+ * wizard's canonical order that has not reported back yet. Steps may be
+ * skipped (e.g. deployAfter=false never reports deploy), so fall back to a
+ * generic label when everything reported is done or the protocol set is
+ * unknown.
+ */
+function nextPendingStep(serverId: string, steps: BootstrapStepView[]): string {
+  void serverId;
+  const reported = new Set(steps.map((s) => s.step));
+  const order = ["inbound:vless", "inbound:hysteria2", "user", "install", "deploy"];
+  for (const s of order) {
+    if (!reported.has(s)) return s;
+  }
+  return "deploy";
+}
+
 type BootstrapStepView = { step: string; ok: boolean; detail: string };
 
 /**
  * Post-create wizard: drives POST /bootstrap for a just-registered server.
- * Steps stream in only after the call resolves (single request), so this
- * renders the final step list plus a spinner while it runs.
+ * The endpoint returns immediately (run continues in the background); while
+ * it runs, the wizard polls GET /bootstrap-progress (~1.5s) and streams the
+ * step list as each sub-step lands, instead of showing a bare “执行中”.
  */
 function BootstrapWizard({
   server,
@@ -170,8 +189,43 @@ function BootstrapWizard({
   const [ok, setOk] = useState(false);
   const [error, setError] = useState("");
 
+  // Poll progress while the background run is active: paint every completed
+  // step as it lands, flip to the terminal view on done/error.
+  useEffect(() => {
+    if (!running) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const r = await api.bootstrapProgress(server.id);
+        if (!alive) return;
+        if (r.progress && r.progress.steps.length) {
+          setSteps(r.progress.steps.map((s) => ({ step: s.step, ok: s.ok, detail: s.detail })));
+        }
+        if (!r.running && r.progress) {
+          // terminal frame: reflect the real result
+          setRunning(false);
+          setSteps(r.progress.steps.map((s) => ({ step: s.step, ok: s.ok, detail: s.detail })));
+          const failed = r.progress.status === "error";
+          setOk(!failed);
+          setError(failed ? (r.progress.message ?? "接入向导执行失败") : "");
+          onFinished(!failed);
+          return; // stop polling
+        }
+      } catch {
+        /* transient — keep polling */
+      }
+      if (alive) timer = setTimeout(poll, 1500);
+    };
+    void poll();
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running, server.id]);
+
   const submit = async () => {
-    setRunning(true);
     setError("");
     try {
       const chosen: ("vless" | "hysteria2")[] = [];
@@ -181,20 +235,18 @@ function BootstrapWizard({
         setError("至少选择一种协议");
         return;
       }
-      const r = await api.bootstrap(server.id, {
+      await api.bootstrap(server.id, {
         protocols: chosen,
         vlessPort: protocols.vless ? Number(vlessPort) || 443 : undefined,
         hy2Port: protocols.hysteria2 ? Number(hy2Port) || 36712 : undefined,
         adminUsername: username.trim() || undefined,
         deployAfter,
       });
-      setSteps(r.steps);
-      setOk(r.ok);
-      onFinished(r.ok);
+      // request accepted -> background run started; switch to the live view
+      setSteps([]);
+      setRunning(true);
     } catch (err) {
       setError((err as Error).message || "接入向导执行失败");
-    } finally {
-      setRunning(false);
     }
   };
 
@@ -285,7 +337,16 @@ function BootstrapWizard({
                 </div>
               </div>
             ))}
-            {running && <div className="text-sm text-zinc-500">执行中…</div>}
+            {running && (
+              <div className="flex items-center gap-2 text-sm text-zinc-300">
+                <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-zinc-500 border-t-transparent" />
+                <span>
+                  {steps.length
+                    ? `正在执行：${stepLabel(nextPendingStep(server.id, steps))}`
+                    : "正在启动接入向导…"}
+                </span>
+              </div>
+            )}
             {!running && (
               <p className={`text-sm ${ok ? "text-emerald-400" : "text-red-400"}`}>
                 {ok
@@ -294,8 +355,8 @@ function BootstrapWizard({
               </p>
             )}
             <div className="flex justify-end">
-              <button className="btn-primary" onClick={onClose}>
-                完成
+              <button className="btn-primary" onClick={onClose} disabled={running}>
+                {running ? "后台执行中，可关闭弹窗" : "完成"}
               </button>
             </div>
           </div>
