@@ -55,9 +55,20 @@ export class DeployError extends Error {
   }
 }
 
-function targetOf(server: RemoteServerRow): RemoteTarget {
+/** RemoteTarget carried through to buildConnectOpts (credential fields included). */
+export function targetOf(server: RemoteServerRow): RemoteTarget {
   if (!server.host) throw new DeployError("服务器未配置 SSH 主机", "target");
-  return { host: server.host, port: server.port ?? 22, username: server.username ?? "root" };
+  // authMode/secretEnc must ride along: buildConnectOpts dispatches stored
+  // password/private-key credentials on them; dropping either silently
+  // degrades every connection to ssh-config mode (no auth material for a
+  // raw host/IP -> "All configured authentication methods failed").
+  return {
+    host: server.host,
+    port: server.port ?? 22,
+    username: server.username ?? "root",
+    authMode: server.authMode as RemoteTarget["authMode"],
+    secretEnc: server.secretEnc,
+  };
 }
 
 /** Open a connection and guarantee close() on the way out. */

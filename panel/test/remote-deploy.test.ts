@@ -1,6 +1,7 @@
 import { describe, test, expect, beforeAll } from "bun:test";
 import { eq } from "drizzle-orm";
-import { renderForServer, proxyPortsFor, CLASH_API_PORT } from "../src/singbox/remote-deploy";
+import { renderForServer, proxyPortsFor, CLASH_API_PORT, targetOf } from "../src/singbox/remote-deploy";
+import { buildConnectOpts } from "../src/lib/ssh";
 import { checkConfigFile } from "../src/singbox/apply";
 import { isV2rayNotIncludedError, stripV2rayApi } from "../src/singbox/stats-mode";
 import { encrypt } from "../src/lib/crypto";
@@ -154,5 +155,29 @@ describe("remote deploy: render + ports", () => {
 
   test("proxyPortsFor returns only enabled listen ports", () => {
     expect(proxyPortsFor("srv-remote").sort((a, b) => a - b)).toEqual([8443, 36712]);
+  });
+
+  test("targetOf carries authMode/secretEnc into the connect target", async () => {
+    // Regression (HYPE-94 live run): targetOf dropped the credential fields,
+    // so buildConnectOpts fell back to ssh-config mode and every stored-
+    // credential server failed with "All configured authentication methods
+    // failed" during install/deploy.
+    const t = targetOf({
+      id: "srv-remote",
+      name: "remote",
+      host: "203.0.113.9",
+      port: 2222,
+      username: "root",
+      authMode: "private-key",
+      secretEnc: "v1:x:y:z",
+    });
+    expect(t.authMode).toBe("private-key");
+    expect(t.secretEnc).toBe("v1:x:y:z");
+    // and the shared builder really uses them (would throw without secretEnc)
+    const { sealSecret } = await import("../src/lib/server-secrets");
+    const sealed = sealSecret({ privateKey: "test-key-material" });
+    const opts = buildConnectOpts({ ...t, secretEnc: sealed.secretEnc });
+    expect(opts.privateKey).toBe("test-key-material");
+    expect(opts.host).toBe("203.0.113.9");
   });
 });
