@@ -32,6 +32,7 @@ import { startQuotaEngine } from "./lib/quota-engine";
 import { addLogClient, removeLogClient, logClientCount, replayLog, clearLogHub } from "./lib/loghub";
 import { startLogCollectorSweep } from "./lib/logsupervisor";
 import { pruneLogs } from "./lib/logstore";
+import { localEgressRoutes } from "./routes/local-egress";
 
 export const app = new Hono<{
   Variables: { sessionToken: string };
@@ -98,6 +99,7 @@ app.route("/api", logRoutes());
 app.route("/api", serverLogRoutes());
 app.route("/api/subs", subRoutes());
 app.route("/api/sub-profiles", subProfileRoutes());
+app.route("/api", localEgressRoutes());
 
 // quota enforcement sweep (stage 6): periodic + after each stats tick
 startQuotaEngine();
