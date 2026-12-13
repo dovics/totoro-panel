@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
+import ErrorBoundary from "./ErrorBoundary";
 import LoginPage from "./pages/Login";
 import DashboardPage from "./pages/Dashboard";
 import ServersPage from "./pages/Servers";
@@ -66,15 +67,29 @@ export default function App() {
     }
   }, []);
 
+  // Called after a successful login/setup: refresh auth state and clear the
+  // #/login marker left by the 401 handler in api.ts.
+  const onLogin = useCallback(async () => {
+    await refreshAuth();
+    if (location.hash.startsWith("#/login")) location.hash = "#/dashboard";
+  }, [refreshAuth]);
+
   useEffect(() => {
     refreshAuth();
   }, [refreshAuth]);
 
   useEffect(() => {
-    const onHash = () => setRoute(currentRoute());
+    const onHash = () => {
+      setRoute(currentRoute());
+      // A 401 anywhere redirects to #/login (see api.ts). Re-evaluate the
+      // session so the shell swaps to the login view; this also catches
+      // sessions that expire while the user is browsing. Setting the same
+      // hash again fires no hashchange, so this cannot loop.
+      if (location.hash.startsWith("#/login")) void refreshAuth();
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+  }, [refreshAuth]);
 
   useEffect(() => {
     if (!authed) return;
@@ -91,7 +106,7 @@ export default function App() {
   }
 
   if (!authed) {
-    return <LoginPage onLogin={() => refreshAuth()} />;
+    return <LoginPage onLogin={onLogin} />;
   }
 
   return (
@@ -136,18 +151,20 @@ export default function App() {
 
       {/* main */}
       <main className="min-w-0 flex-1 px-6 py-6">
-        {route === "dashboard" && <DashboardPage />}
-        {route === "servers" && <ServersPage />}
-        {route === "live-connections" && <LiveConnectionsPage servers={servers} />}
-        {route === "devices" && <DevicesPage servers={servers} />}
-        {route === "traffic" && <TrafficPage />}
-        {route === "nodes" && <NodesPage />}
-        {route === "users" && <UsersPage />}
-        {route === "revisions" && <RevisionsPage />}
-        {route === "audit" && <AuditPageView />}
-        {route === "backup" && <BackupPage />}
-        {route === "logs" && <LogsPage servers={servers} />}
-        {route === "settings" && <SettingsPage onChanged={refreshAuth} />}
+        <ErrorBoundary>
+          {route === "dashboard" && <DashboardPage />}
+          {route === "servers" && <ServersPage />}
+          {route === "live-connections" && <LiveConnectionsPage servers={servers} />}
+          {route === "devices" && <DevicesPage servers={servers} />}
+          {route === "traffic" && <TrafficPage />}
+          {route === "nodes" && <NodesPage />}
+          {route === "users" && <UsersPage />}
+          {route === "revisions" && <RevisionsPage />}
+          {route === "audit" && <AuditPageView />}
+          {route === "backup" && <BackupPage />}
+          {route === "logs" && <LogsPage servers={servers} />}
+          {route === "settings" && <SettingsPage onChanged={refreshAuth} />}
+        </ErrorBoundary>
       </main>
     </div>
   );

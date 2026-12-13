@@ -343,8 +343,14 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
     } catch {
       /* ignore */
     }
-    if (res.status === 401 && !location.hash.startsWith("#/login")) {
-      location.reload(); // let the shell re-evaluate auth state
+    if (res.status === 401) {
+      // On a 401 the session is gone (expired / logged in elsewhere). Send the
+      // user to the login view instead of reloading the page: the app shell
+      // renders the login form whenever auth check fails, and using the hash
+      // (not location.reload) avoids a full-page reload loop while setup is
+      // still pending. The login route lives in the App shell, so the hash is
+      // just a marker the shell can inspect.
+      if (!location.hash.startsWith("#/login")) location.hash = "#/login";
     }
     throw new ApiError(res.status, msg);
   }
@@ -403,8 +409,13 @@ export const api = {
   remoteBackups: (id: string) =>
     req<{ file: string; mtime: string }[]>("GET", `/api/servers/${id}/remote-backups`),
 
-  // audit
-  audit: (limit = 100) => req<AuditEntry[]>("GET", `/api/audit?limit=${limit}`),
+  // audit — GET /api/audit returns a paginated page ({items,total,page,limit});
+  // unwrap to the entry array for the simple "latest N" consumers
+  // (Dashboard / Settings). Use auditQuery() for the full audit page UI.
+  audit: async (limit = 100): Promise<AuditEntry[]> => {
+    const page = await req<AuditPage>("GET", `/api/audit?limit=${limit}`);
+    return page.items ?? [];
+  },
   auditQuery: (params: {
     page?: number;
     limit?: number;
