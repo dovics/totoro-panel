@@ -2,13 +2,17 @@ import { Client, type ConnectConfig, type ClientChannel } from "ssh2";
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { openSecret, SecretDecryptError, type ServerAuthMode } from "./server-secrets";
 
 /**
- * SSH connectivity test (stage 1 scope: register servers, test, no deploy).
+ * SSH connectivity test + the shared connect-options builder.
  *
- * The panel runs on the operator's own machine, so it reuses the local
- * OpenSSH setup: host aliases in ~/.ssh/config and the default agent or
- * identity files. No credentials are stored by the panel in this stage.
+ * `buildConnectOpts` is the single dispatch point for every SSH consumer
+ * (ssh-test, remote deploy, tunnels, log collector, metrics). Auth modes:
+ *  - 'ssh-config': resolve the host through the local ~/.ssh/config —
+ *    aliases, agent and IdentityFiles are picked up exactly like before
+ *  - 'password' / 'private-key': use the AES-256-GCM encrypted secret
+ *    stored on the server row; the local config is not consulted
  */
 
 export type SshTestResult = {
@@ -18,8 +22,17 @@ export type SshTestResult = {
   error?: string;
 };
 
-type SshTarget = {
+export type SshTarget = {
   /** Host alias (resolved via ~/.ssh/config) or raw hostname/IP. */
+  host: string;
+  port: number;
+  username: string;
+  authMode?: ServerAuthMode;
+  /** AES-256-GCM ciphertext from servers.secret_enc (password/private-key modes). */
+  secretEnc?: string | null;
+};
+
+type SshShape = {
   host: string;
   port: number;
   username: string;
@@ -75,23 +88,68 @@ export function resolveTarget(target: SshTarget): SshTarget & { identityFiles: s
   return out;
 }
 
-function connectOpts(target: SshTarget): ConnectConfig {
+/**
+ * Build ssh2 ConnectConfig for one server row.
+ *
+ * Dispatches on `authMode`; keeps the legacy behavior untouched for
+ * 'ssh-config'. Throws SecretDecryptError when stored credentials cannot
+ * be decrypted (e.g. the master key changed between machines).
+ */
+export function buildConnectOpts(
+  target: SshTarget & { authMode?: ServerAuthMode; secretEnc?: string | null },
+  opts: { readyTimeout?: number } = {},
+): ConnectConfig {
+  const authMode: ServerAuthMode = target.authMode ?? "ssh-config";
+
+  // Direct-credential modes: the stored secret is authoritative; the local
+  // ~/.ssh/config is NOT consulted (the host value is a raw host/IP).
+  if (authMode === "password" || authMode === "private-key") {
+    if (!target.secretEnc) {
+      throw new SecretDecryptError();
+    }
+    let secret: ReturnType<typeof openSecret>;
+    try {
+      secret = openSecret(target.secretEnc);
+    } catch (e) {
+      if (e instanceof SecretDecryptError) throw e;
+      throw new SecretDecryptError();
+    }
+    const base: ConnectConfig = {
+      host: target.host,
+      port: target.port,
+      username: target.username || "root",
+      readyTimeout: opts.readyTimeout ?? 10_000,
+      tryKeyboard: false,
+    };
+    if (authMode === "password") {
+      if (!("password" in secret) || !secret.password) throw new SecretDecryptError();
+      return { ...base, password: secret.password };
+    }
+    if (!("privateKey" in secret) || !secret.privateKey) throw new SecretDecryptError();
+    return {
+      ...base,
+      privateKey: secret.privateKey,
+      ...(secret.passphrase ? { passphrase: secret.passphrase } : {}),
+    };
+  }
+
+  // Legacy mode: borrow the operator's own OpenSSH setup.
   const resolved = resolveTarget(target);
-  const opts: ConnectConfig = {
+  const opts2: ConnectConfig = {
     host: resolved.host,
     port: resolved.port,
     username: resolved.username,
-    readyTimeout: 10_000,
+    readyTimeout: opts.readyTimeout ?? 10_000,
     tryKeyboard: false,
   };
   // Prefer the ssh-agent when available, then explicit identity files.
   if (process.env.SSH_AUTH_SOCK) {
-    opts.agent = process.env.SSH_AUTH_SOCK;
+    opts2.agent = process.env.SSH_AUTH_SOCK;
   }
   if (resolved.identityFiles.length) {
-    opts.privateKey = readFileSync(resolved.identityFiles[0]!, "utf8");
+    opts2.privateKey = readFileSync(resolved.identityFiles[0]!, "utf8");
   }
-  return opts;
+  return opts2;
 }
 
 /**
@@ -136,10 +194,12 @@ export function sshTest(target: SshTarget, timeoutMs = 12_000): Promise<SshTestR
       });
 
     try {
-      conn.connect(connectOpts(target));
+      conn.connect(buildConnectOpts(target, { readyTimeout: 10_000 }));
     } catch (e) {
       clearTimeout(timer);
       done({ ok: false, error: (e as Error).message });
     }
   });
 }
+
+export type { SshShape };

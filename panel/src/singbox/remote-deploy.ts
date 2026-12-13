@@ -3,6 +3,7 @@ import { getDb } from "../db";
 import { servers, inbounds, users, userInbound } from "../db/schema";
 import { eq } from "drizzle-orm";
 import { connectRemote, runSteps, type Connection, type RemoteTarget } from "../lib/remote";
+import type { ServerAuthMode } from "../lib/server-secrets";
 import { INSTALL_SCRIPT } from "./installer-script";
 import { isV2rayNotIncludedError, stripV2rayApi, V2RAY_DOWNGRADE_WARNING } from "./stats-mode";
 
@@ -37,6 +38,9 @@ export type RemoteServerRow = {
   host: string | null;
   port: number | null;
   username: string | null;
+  authMode: ServerAuthMode | string;
+  /** AES-256-GCM ciphertext (password/private-key auth). */
+  secretEnc?: string | null;
 };
 
 export type ExecOutput = { name: string; command: string; stdout: string; stderr: string; code: number };

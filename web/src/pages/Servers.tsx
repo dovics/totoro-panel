@@ -86,6 +86,10 @@ type Draft = {
   host: string;
   port: string;
   username: string;
+  authMode: "ssh-config" | "password" | "private-key";
+  password: string;
+  privateKey: string;
+  passphrase: string;
   notes: string;
 };
 
@@ -96,6 +100,10 @@ const EMPTY_DRAFT: Draft = {
   host: "",
   port: "22",
   username: "root",
+  authMode: "ssh-config",
+  password: "",
+  privateKey: "",
+  passphrase: "",
   notes: "",
 };
 
@@ -107,9 +115,19 @@ function draftFrom(s: ServerRow): Draft {
     host: s.host ?? "",
     port: String(s.port ?? 22),
     username: s.username ?? "root",
+    authMode: s.authMode,
+    password: "",
+    privateKey: "",
+    passphrase: "",
     notes: s.notes ?? "",
   };
 }
+
+const AUTH_MODE_LABEL: Record<Draft["authMode"], string> = {
+  "ssh-config": "使用本机 ~/.ssh/config（别名 / 密钥）",
+  password: "密码登录",
+  "private-key": "私钥登录",
+};
 
 export default function ServersPage() {
   const { servers, error, loading, refresh } = useServers();
@@ -138,6 +156,12 @@ export default function ServersPage() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError("");
+    const secret: Record<string, string> = {};
+    if (draft.authMode === "password" && draft.password) secret.password = draft.password;
+    if (draft.authMode === "private-key" && draft.privateKey) {
+      secret.privateKey = draft.privateKey;
+      if (draft.passphrase) secret.passphrase = draft.passphrase;
+    }
     const body = {
       name: draft.name.trim(),
       type: draft.type,
@@ -145,6 +169,8 @@ export default function ServersPage() {
       host: draft.type === "ssh" ? draft.host.trim() : null,
       port: draft.type === "ssh" ? Number(draft.port) || 22 : null,
       username: draft.type === "ssh" ? draft.username.trim() || "root" : null,
+      authMode: draft.type === "ssh" ? draft.authMode : "ssh-config",
+      ...(draft.type === "ssh" && Object.keys(secret).length ? { secret } : {}),
       notes: draft.notes.trim() || null,
     };
     try {
@@ -196,7 +222,7 @@ export default function ServersPage() {
         <div>
           <h1 className="text-lg font-semibold">服务器</h1>
           <p className="text-sm text-zinc-500">
-            管理代理服务器。SSH 服务器支持使用本机 ~/.ssh/config 中的主机别名与密钥。
+            管理代理服务器。SSH 认证支持本机 ~/.ssh/config、密码或私钥（凭据加密存储）。
           </p>
         </div>
         <button className="btn-primary" onClick={openCreate}>
@@ -227,10 +253,15 @@ export default function ServersPage() {
                   </div>
                   <p className="mt-1 font-mono text-xs text-zinc-500">
                     {s.type === "ssh"
-                      ? `${s.username ?? "root"}@${s.host}:${s.port ?? 22}（auth: ${s.authMode}）`
+                      ? `${s.username ?? "root"}@${s.host}:${s.port ?? 22}（auth: ${AUTH_MODE_LABEL[s.authMode] ?? s.authMode}）`
                       : "面板本机 sing-box（127.0.0.1）"}
                     {s.publicHost ? ` · 出口 ${s.publicHost}` : ""}
                   </p>
+                  {s.type === "ssh" && s.authMode !== "ssh-config" && (
+                    <p className="mt-1 text-xs text-zinc-500">
+                      已存凭据：{s.hasSecret ? s.secretFingerprint ?? "已设置" : "未设置"}
+                    </p>
+                  )}
                   {s.notes && <p className="mt-1 text-xs text-zinc-500">{s.notes}</p>}
                   {testing[s.id] && testing[s.id] !== "testing" && (
                     <pre className="mt-2 max-w-full overflow-x-auto rounded-lg bg-zinc-900 p-2 font-mono text-xs text-zinc-300">
@@ -327,6 +358,54 @@ export default function ServersPage() {
                     onChange={(e) => setDraft({ ...draft, username: e.target.value })}
                   />
                 </div>
+                <div>
+                  <label className="label">认证方式</label>
+                  <select
+                    className="input"
+                    value={draft.authMode}
+                    onChange={(e) => setDraft({ ...draft, authMode: e.target.value as Draft["authMode"] })}
+                  >
+                    <option value="ssh-config">~/.ssh/config</option>
+                    <option value="password">密码</option>
+                    <option value="private-key">私钥</option>
+                  </select>
+                </div>
+                {draft.authMode === "password" && (
+                  <div className="col-span-3">
+                    <label className="label">SSH 密码{editing?.hasSecret ? "（留空保持不变）" : ""}</label>
+                    <input
+                      className="input"
+                      type="password"
+                      value={draft.password}
+                      onChange={(e) => setDraft({ ...draft, password: e.target.value })}
+                      autoComplete="new-password"
+                    />
+                  </div>
+                )}
+                {draft.authMode === "private-key" && (
+                  <>
+                    <div className="col-span-3">
+                      <label className="label">私钥（OpenSSH PEM）{editing?.hasSecret ? "（留空保持不变）" : ""}</label>
+                      <textarea
+                        className="input font-mono"
+                        rows={5}
+                        value={draft.privateKey}
+                        onChange={(e) => setDraft({ ...draft, privateKey: e.target.value })}
+                        placeholder={"-----BEGIN OPENSSH PRIVATE KEY-----\n…\n-----END OPENSSH PRIVATE KEY-----"}
+                      />
+                    </div>
+                    <div className="col-span-3">
+                      <label className="label">私钥口令（可选）</label>
+                      <input
+                        className="input"
+                        type="password"
+                        value={draft.passphrase}
+                        onChange={(e) => setDraft({ ...draft, passphrase: e.target.value })}
+                        autoComplete="new-password"
+                      />
+                    </div>
+                  </>
+                )}
                 <div className="col-span-2">
                   <label className="label">客户端出口地址（分享链接用）</label>
                   <input

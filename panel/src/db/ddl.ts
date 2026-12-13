@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS servers (
   port INTEGER,
   username TEXT,
   auth_mode TEXT NOT NULL DEFAULT 'ssh-config',
+  secret_enc TEXT,
+  secret_fingerprint TEXT,
   notes TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,

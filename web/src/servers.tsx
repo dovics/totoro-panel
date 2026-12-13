@@ -10,7 +10,11 @@ export type ServerRow = {
   host?: string | null;
   port?: number | null;
   username?: string | null;
-  authMode: string;
+  authMode: "ssh-config" | "password" | "private-key";
+  /** True when a stored credential exists (never the plaintext). */
+  hasSecret?: boolean;
+  /** Masked fingerprint, e.g. "pass …a1b2" or "SHA256:xxxx". */
+  secretFingerprint?: string | null;
   notes?: string | null;
   createdAt: string;
   updatedAt: string;

@@ -6,7 +6,17 @@ export type Server = {
   host?: string | null;
   port?: number | null;
   username?: string | null;
+  authMode?: "ssh-config" | "password" | "private-key";
+  hasSecret?: boolean;
+  secretFingerprint?: string | null;
   notes?: string | null;
+};
+
+/** Secret material as sent in create/update bodies (plaintext, never read back). */
+export type ServerSecretInput = {
+  password?: string;
+  privateKey?: string;
+  passphrase?: string;
 };
 
 export type Inbound = {
@@ -434,11 +444,11 @@ export const api = {
 
   // backup export / import
   exportBackup: () =>
-    req<Record<string, unknown>>("GET", "/api/backup/export"),
+    req<Record<string, unknown>>("GET", "/api/safety/backup/export"),
   importBackup: (payload: unknown) =>
     req<{ ok: boolean; mode: string; revision: number | null; applied: boolean }>(
       "POST",
-      "/api/backup/import",
+      "/api/safety/backup/import",
       payload,
     ),
 

@@ -12,16 +12,16 @@
  * exponential backoff (1s .. 60s). Consumers open plain HTTP/WS connections
  * to 127.0.0.1:<localPort> and the bytes are piped through the SSH channel.
  *
- * No secrets are stored: the tunnel borrows the operator's own OpenSSH
- * setup (aliases from ~/.ssh/config, agent / identity files) exactly like
- * the exec layer in lib/remote.ts.
+ * No secrets for 'ssh-config' servers: the tunnel borrows the operator's
+ * own OpenSSH setup (aliases from ~/.ssh/config, agent / identity files)
+ * exactly like the exec layer in lib/remote.ts. Servers with stored
+ * credentials (password / private-key) authenticate directly from the
+ * AES-256-GCM ciphertext — no ~/.ssh mount needed.
  */
 import { Client, type ConnectConfig } from "ssh2";
 import net from "node:net";
-import os from "node:os";
-import path from "node:path";
-import { readFileSync } from "node:fs";
-import { parseSshConfig } from "./remote";
+import { buildConnectOpts } from "./ssh";
+import type { ServerAuthMode } from "./server-secrets";
 import { getDb } from "../db";
 import { servers } from "../db/schema";
 import { eq } from "drizzle-orm";
@@ -31,6 +31,9 @@ export type TunnelTarget = {
   host: string;
   port: number;
   username: string;
+  authMode?: ServerAuthMode;
+  /** Ciphertext from servers.secret_enc for password/private-key modes. */
+  secretEnc?: string | null;
 };
 
 export type TunnelState = {
@@ -66,41 +69,9 @@ const CONNECT_TIMEOUT_MS = 12_000;
 const tunnels = new Map<string, TunnelInternal>();
 
 function resolveConnectOpts(target: TunnelTarget): ConnectConfig {
-  const opts: ConnectConfig = {
-    host: target.host,
-    port: target.port,
-    username: target.username,
-    readyTimeout: CONNECT_TIMEOUT_MS,
-    tryKeyboard: false,
-  };
-  try {
-    const cfgPath = path.join(os.homedir(), ".ssh", "config");
-    const cfg = parseSshConfig(readFileSync(cfgPath, "utf8"));
-    // Exact alias match first; when the stored server host is a raw IP that
-    // only appears as a HostName inside an alias entry, fall back to that
-    // entry — its IdentityFile is how the operator actually authenticates.
-    let entry = cfg.get(target.host);
-    if (!entry) {
-      for (const e of cfg.values()) {
-        if (e.hostName && e.hostName === target.host && e.identityFiles.length) {
-          entry = e;
-          break;
-        }
-      }
-    }
-    if (entry) {
-      opts.host = entry.hostName ?? target.host;
-      opts.port = target.port !== 22 ? target.port : (entry.port ?? target.port);
-      opts.username = target.username || entry.user || "root";
-      if (entry.identityFiles.length) {
-        opts.privateKey = readFileSync(entry.identityFiles[0]!, "utf8");
-      }
-    }
-  } catch {
-    // no readable ~/.ssh/config — connect with the raw values
-  }
-  if (process.env.SSH_AUTH_SOCK) opts.agent = process.env.SSH_AUTH_SOCK;
-  return opts;
+  // Same dispatch as every other SSH consumer (lib/ssh.ts): stored
+  // credentials win; 'ssh-config' falls back to the local OpenSSH setup.
+  return buildConnectOpts(target, { readyTimeout: CONNECT_TIMEOUT_MS });
 }
 
 /** The Clash API loopback endpoint on the remote server. */
@@ -221,6 +192,7 @@ async function connectTunnel(t: TunnelInternal): Promise<void> {
   try {
     client.connect(resolveConnectOpts(t.target));
   } catch (e) {
+    // includes SecretDecryptError (master key mismatch) — surfaced in lastError
     fail((e as Error).message);
   }
 }
@@ -267,7 +239,14 @@ export async function ensureTunnel(
         lastConnectedAt: null,
         lastError: null,
       },
-      target: { serverId: target.serverId, host: target.host, port: target.port, username: target.username },
+      target: {
+        serverId: target.serverId,
+        host: target.host,
+        port: target.port,
+        username: target.username,
+        authMode: target.authMode,
+        secretEnc: target.secretEnc,
+      },
       listener,
       client: null,
       connecting: false,

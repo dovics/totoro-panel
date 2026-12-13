@@ -15,7 +15,12 @@ import {
 import { actorFrom, recordAudit } from "../lib/audit";
 import { newId } from "../lib/auth";
 import { encrypt, decrypt } from "../lib/crypto";
+import { openSecret } from "../lib/server-secrets";
 import { configDiff } from "../lib/diff";
+import {
+  sealSecret,
+  type ServerAuthMode,
+} from "../lib/server-secrets";
 import {
   listRevisions,
   getRevision,
@@ -271,7 +276,16 @@ const importPayload = z.object({
         host: z.string().nullable().optional(),
         port: z.number().int().nullable().optional(),
         username: z.string().nullable().optional(),
-        authMode: z.enum(["ssh-config"]).default("ssh-config"),
+        authMode: z.enum(["ssh-config", "password", "private-key"]).default("ssh-config"),
+        /** Optional stored SSH credential — re-encrypted with THIS panel's key on import. */
+        secret: z
+          .object({
+            password: z.string().max(1000).optional(),
+            privateKey: z.string().max(64_000).optional(),
+            passphrase: z.string().max(1000).optional(),
+          })
+          .optional()
+          .nullable(),
         notes: z.string().nullable().optional(),
       }),
     )
@@ -283,8 +297,8 @@ const importPayload = z.object({
 export function backupRoutes() {
   const routes = new Hono();
 
-  // GET /api/backup/export — full JSON backup (REAL secrets, audited)
-  routes.get("/backup/export", (c) => {
+  // GET /api/safety/backup/export — full JSON backup (REAL secrets, audited)
+  routes.get("/safety/backup/export", (c) => {
     const db = getDb();
     const serverRows = db.select().from(servers).orderBy(servers.createdAt).all();
     const inboundRows = db.select().from(inbounds).orderBy(inbounds.createdAt).all();
@@ -296,16 +310,27 @@ export function backupRoutes() {
       version: EXPORT_VERSION,
       exportedAt: new Date().toISOString(),
       mode: "merge" as const,
-      servers: serverRows.map((s) => ({
-        name: s.name,
-        type: s.type as "local" | "ssh",
-        publicHost: s.publicHost,
-        host: s.host,
-        port: s.port,
-        username: s.username,
-        authMode: s.authMode as "ssh-config",
-        notes: s.notes,
-      })),
+      servers: serverRows.map((s) => {
+        let secret: Record<string, unknown> | null = null;
+        if (s.secretEnc) {
+          try {
+            secret = openSecret(s.secretEnc) as Record<string, unknown>;
+          } catch {
+            secret = null; // undecryptable (master key mismatch) — skip
+          }
+        }
+        return {
+          name: s.name,
+          type: s.type as "local" | "ssh",
+          publicHost: s.publicHost,
+          host: s.host,
+          port: s.port,
+          username: s.username,
+          authMode: s.authMode as "ssh-config" | "password" | "private-key",
+          secret,
+          notes: s.notes,
+        };
+      }),
       inbounds: inboundRows.map((i) => ({
         serverName: serverById.get(i.serverId)?.name ?? "本地 sing-box",
         tag: i.tag,
@@ -356,9 +381,9 @@ export function backupRoutes() {
     return c.json(payload);
   });
 
-  // POST /api/backup/import — merge-or-replace restore (validated), audited.
+  // POST /api/safety/backup/import — merge-or-replace restore (validated), audited.
   // Applying the imported state still goes through the explicit apply pipeline.
-  routes.post("/backup/import", zValidator("json", importPayload), async (c) => {
+  routes.post("/safety/backup/import", zValidator("json", importPayload), async (c) => {
     const body = c.req.valid("json");
     const db = getDb();
     const actor = actorFrom(c);
@@ -382,6 +407,27 @@ export function backupRoutes() {
     for (const s of db.select().from(servers).all()) serverIdByName.set(s.name, s.id);
     for (const s of body.servers) {
       const existingId = serverIdByName.get(s.name);
+      // stored SSH credentials are re-sealed with this panel's master key
+      const validated =
+        s.authMode !== "ssh-config" && s.secret
+          ? ((): { authMode: ServerAuthMode; secretEnc: string | null; secretFingerprint: string | null } | null => {
+              const mode = s.authMode as ServerAuthMode;
+              const material =
+                mode === "password"
+                  ? s.secret!.password
+                    ? { password: s.secret!.password }
+                    : null
+                  : s.secret!.privateKey
+                    ? s.secret!.passphrase
+                      ? { privateKey: s.secret!.privateKey, passphrase: s.secret!.passphrase }
+                      : { privateKey: s.secret!.privateKey }
+                    : null;
+              return material ? sealSecret(material) : null;
+            })()
+          : null;
+      const credCols = validated
+        ? { authMode: validated.authMode, secretEnc: validated.secretEnc, secretFingerprint: validated.secretFingerprint }
+        : { authMode: s.authMode, secretEnc: null, secretFingerprint: null };
       if (existingId) {
         db.update(servers)
           .set({
@@ -390,7 +436,7 @@ export function backupRoutes() {
             host: s.host ?? null,
             port: s.port ?? null,
             username: s.username ?? null,
-            authMode: s.authMode,
+            ...credCols,
             notes: s.notes ?? null,
             updatedAt: new Date().toISOString(),
           })
@@ -407,7 +453,7 @@ export function backupRoutes() {
             host: s.host ?? null,
             port: s.port ?? null,
             username: s.username ?? null,
-            authMode: s.authMode,
+            ...credCols,
             notes: s.notes ?? null,
           })
           .run();

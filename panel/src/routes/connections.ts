@@ -28,6 +28,7 @@ import {
   REMOTE_CLASH_PORT,
 } from "../lib/tunnel";
 import { startSampler, stopSampler } from "../lib/stats";
+import type { ServerAuthMode } from "../lib/server-secrets";
 import {
   liveSnapshot,
   pollStatus,
@@ -47,7 +48,15 @@ function hookFanout(serverId: string): void {
 
 const POLL_INTERVAL_MS = 1_000;
 
-type SshServer = { id: string; name: string; host: string; port: number; username: string | null };
+type SshServer = {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string | null;
+  authMode: string;
+  secretEnc: string | null;
+};
 
 function loadSshServer(id: string): { server: SshServer } | { error: string; status: number } {
   const db = getDb();
@@ -56,7 +65,15 @@ function loadSshServer(id: string): { server: SshServer } | { error: string; sta
   if (row.type !== "ssh") return { error: "仅 SSH 类型服务器支持实时监控", status: 400 };
   if (!row.host) return { error: "服务器未配置 SSH 主机", status: 400 };
   return {
-    server: { id: row.id, name: row.name, host: row.host, port: row.port ?? 22, username: row.username },
+    server: {
+      id: row.id,
+      name: row.name,
+      host: row.host,
+      port: row.port ?? 22,
+      username: row.username,
+      authMode: row.authMode,
+      secretEnc: row.secretEnc,
+    },
   };
 }
 
@@ -71,6 +88,8 @@ async function ensureMonitoring(serverId: string) {
       host: row.host,
       port: row.port ?? 22,
       username: row.username ?? "root",
+      authMode: row.authMode as ServerAuthMode,
+      secretEnc: row.secretEnc,
     },
     12_000,
   );
