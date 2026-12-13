@@ -1,5 +1,6 @@
 import type { Inbound, User, UserInboundRow, Server } from "../db/schema";
 import { decrypt } from "../lib/crypto";
+import type { LocalEgressConfig } from "../lib/egress";
 
 /**
  * Renders the sing-box server config from panel DB state.
@@ -38,6 +39,67 @@ function parseCredential(credentialJson: unknown): { uuid?: string; password?: s
   }
 }
 
+/**
+ * Client-side chain outbound for one (inbound, credential) pair (HYPE-96).
+ * VLESS+Reality carries server_name/public_key/short_id + uTLS chrome;
+ * Hysteria2 carries password/obfs + insecure TLS. Shape mirrors the
+ * subscription renderer's singboxOutboundBlock (sub/formats.ts) so both
+ * paths stay consistent.
+ */
+export function chainOutbound(input: {
+  inbound: Inbound;
+  credential: { uuid?: string; password?: string };
+  host: string;
+  tag: string;
+}): Record<string, unknown> | null {
+  const { inbound: inb, credential, host, tag } = input;
+  const cfg = (inb.config ?? {}) as Partial<{
+    realityPublicKey?: string;
+    serverName?: string;
+    shortIds?: string[];
+    masquerade?: string;
+    obfsPassword?: string;
+  }>;
+  if (inb.type === "vless") {
+    if (!credential.uuid) return null;
+    return {
+      type: "vless",
+      tag,
+      server: host,
+      server_port: inb.listenPort,
+      uuid: credential.uuid,
+      flow: "xtls-rprx-vision",
+      tls: {
+        enabled: true,
+        server_name: cfg.serverName || "www.microsoft.com",
+        utls: { enabled: true, fingerprint: "chrome" },
+        reality: {
+          enabled: true,
+          public_key: cfg.realityPublicKey ?? "",
+          short_id: cfg.shortIds?.[0] ?? "",
+        },
+      },
+    };
+  }
+  if (inb.type === "hysteria2") {
+    if (!credential.password) return null;
+    return {
+      type: "hysteria2",
+      tag,
+      server: host,
+      server_port: inb.listenPort,
+      password: credential.password,
+      ...(cfg.obfsPassword ? { obfs: { type: "salamander", password: cfg.obfsPassword } } : {}),
+      tls: {
+        enabled: true,
+        insecure: true,
+        ...(cfg.masquerade ? { server_name: cfg.masquerade } : {}),
+      },
+    };
+  }
+  return null;
+}
+
 export function renderConfig(input: {
   server: Server;
   inbounds: Inbound[];
@@ -45,6 +107,10 @@ export function renderConfig(input: {
   userInbound: UserInboundRow[];
   clashApiPort?: number;
   v2rayApiPort?: number | null;
+  /** Local mixed egress (HYPE-96); undefined = feature off, output unchanged. */
+  egress?: LocalEgressConfig;
+  /** Resolved chain outbound: built by applyLocal from the DB when egress.chainServerId is set. */
+  egressChainOutbound?: Record<string, unknown> | null;
 }): RenderResult {
   const warnings: string[] = [];
   const userById = new Map(input.users.map((u) => [u.id, u]));
@@ -128,7 +194,13 @@ export function renderConfig(input: {
     for (const u of activeUsers) usersTags.add(userTag(u.user));
   }
 
-  const config = {
+  const config: {
+    log: { level: string; timestamp: boolean };
+    experimental: Record<string, unknown>;
+    inbounds: unknown[];
+    outbounds: unknown[];
+    route?: { rules: Array<Record<string, unknown>> };
+  } = {
     log: { level: input.server.logLevel ?? "info", timestamp: true },
     experimental: {
       clash_api: {
@@ -154,6 +226,53 @@ export function renderConfig(input: {
     inbounds: inboundsJson,
     outbounds: [{ type: "direct", tag: "direct" }],
   };
+
+  // Local mixed egress (HYPE-96). When enabled, an extra mixed inbound is
+  // appended and its traffic is routed through the EGRESS selector
+  // (chain -> remote node, fallback direct). Server inbounds keep their
+  // direct semantics — the route rule is scoped to the egress inbound tag.
+  if (input.egress?.enabled) {
+    const egress = input.egress;
+    const mixedUsers =
+      egress.auth.username || egress.auth.password
+        ? [
+            {
+              username: egress.auth.username || "proxy",
+              password: egress.auth.password,
+            },
+          ]
+        : undefined;
+    config.inbounds = [
+      ...config.inbounds,
+      {
+        type: "mixed",
+        tag: "egress-mixed",
+        listen: egress.listenHost || "127.0.0.1",
+        listen_port: egress.port,
+        ...(mixedUsers ? { users: mixedUsers } : {}),
+      },
+    ];
+    const chainOut = input.egressChainOutbound ?? null;
+    const chainTag = typeof chainOut?.tag === "string" ? chainOut.tag : null;
+    if (!chainOut || !chainTag) {
+      warnings.push(
+        "本机出口未配置可用的链路目标，已降级为 direct（检查链路服务器/节点是否可用）",
+      );
+      config.outbounds = [
+        { type: "selector", tag: "EGRESS", outbounds: ["direct"], default: "direct" },
+        ...config.outbounds,
+      ];
+    } else {
+      config.outbounds = [
+        { type: "selector", tag: "EGRESS", outbounds: [chainTag, "direct"], default: chainTag },
+        chainOut,
+        ...config.outbounds,
+      ];
+    }
+    config.route = {
+      rules: [{ inbound: ["egress-mixed"], outbound: "EGRESS" }],
+    };
+  }
   return { json: JSON.stringify(config, null, 2), warnings };
 }
 

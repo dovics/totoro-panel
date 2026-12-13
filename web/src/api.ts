@@ -715,6 +715,14 @@ export const api = {
       "POST",
       `/api/servers/${id}/log-collector/stop`,
     ),
+
+  // local mixed egress (HYPE-96)
+  egressGet: () => req<LocalEgressSettings>("GET", "/api/local-egress"),
+  egressUpdate: (body: LocalEgressUpdateInput) =>
+    req<LocalEgressApplyReply>("PUT", "/api/local-egress", body),
+  egressStatus: () => req<LocalEgressStatus>("GET", "/api/local-egress/status"),
+  egressStart: () => req<EgressLifecycleReply>("POST", "/api/local-egress/start"),
+  egressStop: () => req<EgressLifecycleReply>("POST", "/api/local-egress/stop"),
 };
 
 // ---- sqlite snapshot backups (stage 9) ----
@@ -736,3 +744,44 @@ export type DbBackupResult = {
   error?: string;
   finishedAt: string;
 };
+
+// ---- local mixed egress (HYPE-96) ----
+export type LocalEgressSettings = {
+  enabled: boolean;
+  listenHost: string;
+  port: number;
+  auth: { username: string; hasPassword: boolean };
+  chainServerId: string | null;
+  chainInboundId: string | null;
+  fallback: "direct";
+};
+export type LocalEgressUpdateInput = {
+  enabled?: boolean;
+  listenHost?: string;
+  port?: number;
+  auth?: { username?: string; password?: string };
+  chainServerId?: string; // "" clears
+  chainInboundId?: string; // "" clears
+};
+export type LocalEgressApplyReply = {
+  ok: boolean;
+  warnings?: string[];
+  revision?: number;
+  degraded?: string;
+  error?: string;
+  stage?: string;
+  egress: LocalEgressSettings;
+};
+export type LocalEgressStatus = {
+  enabled: boolean;
+  port: number;
+  listenHost: string;
+  running: boolean;
+  pid: number | null;
+  startedAt: string | null;
+  lastError: string | null;
+  applyStatus: "ok" | "failed" | null;
+  appliedAt: string | null;
+  chain: { ok: boolean; tag?: string; reason?: string } | null;
+};
+export type EgressLifecycleReply = { ok: boolean; error?: string };

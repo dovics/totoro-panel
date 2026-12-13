@@ -9,6 +9,8 @@ import { singBoxBin } from "./binary";
 import { isV2rayNotIncludedError, stripV2rayApi, V2RAY_DOWNGRADE_WARNING } from "./stats-mode";
 import { snapshotRevision, type RevisionKind } from "./revisions";
 import type { AuditActor } from "../lib/audit";
+import { getLocalEgress } from "../lib/egress";
+import { resolveEgressChain } from "./egress";
 
 /**
  * Apply pipeline: render -> sing-box check -> atomic write -> restart.
@@ -66,12 +68,24 @@ export function renderForServer(
       : statsMode === "off"
         ? null
         : V2RAY_API_PORT;
+  // Local mixed egress (HYPE-96): only the panel's own local instance gets
+  // the mixed inbound + chain outbound; remote renders are unaffected.
+  let egress;
+  let egressChainOutbound: Record<string, unknown> | null = null;
+  if (serverId === "local") {
+    egress = getLocalEgress();
+    if (egress.enabled) {
+      const chain = resolveEgressChain(egress);
+      egressChainOutbound = chain.ok ? chain.outbound : null;
+    }
+  }
   return renderConfig({
     server,
     inbounds: inbs,
     users: usrs,
     userInbound: links,
     v2rayApiPort: port,
+    ...(egress ? { egress, egressChainOutbound } : {}),
   });
 }
 
