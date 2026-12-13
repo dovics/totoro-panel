@@ -25,6 +25,7 @@ const EXPECTED_COLUMNS: Record<string, Array<{ name: string; ddl: string }>> = {
   ],
   sub_tokens: [
     { name: "profile_id", ddl: "ALTER TABLE sub_tokens ADD COLUMN profile_id TEXT" },
+    { name: "token_enc", ddl: "ALTER TABLE sub_tokens ADD COLUMN token_enc TEXT" },
   ],
 };
 

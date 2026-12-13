@@ -183,6 +183,7 @@ CREATE TABLE IF NOT EXISTS sub_tokens (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   token_hash TEXT NOT NULL UNIQUE,
+  token_enc TEXT,
   token_tail TEXT NOT NULL,
   last_user_agent TEXT,
   last_access_at TEXT,

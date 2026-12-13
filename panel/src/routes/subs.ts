@@ -8,7 +8,7 @@ import { users, userInbound, inbounds, servers, subTokens, subAccessLogs, subPro
 import { newId } from "../lib/auth";
 import { actorFrom, recordAudit } from "../lib/audit";
 import { ipOf } from "./route-helpers";
-import { decrypt } from "../lib/crypto";
+import { decrypt, encrypt } from "../lib/crypto";
 import { isExpired } from "../singbox/render";
 import { quotaUsage } from "../lib/quota";
 import { renderSubscription, subBaseHost, type SubPayload, type SubNodeInput } from "../sub/formats";
@@ -18,7 +18,7 @@ import { resolveProfile, type ResolvedProfile } from "../sub/profile";
  * Subscription management + public subscription endpoint (stage 8, HYPE-89).
  *
  * Panel side (session-guarded, mounted under /api):
- *   GET    /api/subs                tokens for all users with their state
+ *   GET    /api/subs                tokens for all users with their state + full URL
  *   POST   /api/subs                issue a token for a user
  *   POST   /api/subs/:id/rotate     rotate (revoke + reissue in one action)
  *   DELETE /api/subs/:id            revoke a token
@@ -29,11 +29,14 @@ import { resolveProfile, type ResolvedProfile } from "../sub/profile";
  *   GET /sub/:token?target=clash|singbox|v2ray
  *
  * Security: tokens are random 24-byte base64url strings with a fixed
- * prefix; only the SHA-256 hash is stored on disk. The plaintext URL is
- * returned exactly once at issue/rotate time and cached transiently in
- * memory for the QR endpoint. The public route is rate limited with a
- * token bucket (per IP + global cap). Every hit — valid or not — is
- * recorded in sub_access_logs.
+ * prefix. The plaintext is persisted AES-256-GCM encrypted (token_enc)
+ * next to its SHA-256 hash (lookup key), so the panel can re-display
+ * the URL and QR code at any time. That is consistent with the threat
+ * model: the payload the token unlocks contains the user's proxy
+ * credentials, which are themselves stored decryptable (user_inbound
+ * credential column). The public route is rate limited with a token
+ * bucket (per IP + global cap). Every hit — valid or not — is recorded
+ * in sub_access_logs.
  */
 
 const SUB_PLAIN_PREFIX = "totoro_sub_";
@@ -46,6 +49,20 @@ function newToken(): { plain: string; hash: string; tail: string } {
   const raw = randomBytes(24).toString("base64url");
   const plain = `${SUB_PLAIN_PREFIX}${raw}`;
   return { plain, hash: hashToken(plain), tail: raw.slice(-4) };
+}
+
+/**
+ * Decrypt the stored token plaintext. Returns null for legacy rows that
+ * only carry the SHA-256 hash (pre-token_enc); the UI offers a rotate
+ * to convert them to re-viewable tokens.
+ */
+function storedPlain(row: { tokenEnc: string | null }): string | null {
+  if (!row.tokenEnc) return null;
+  try {
+    return decrypt(row.tokenEnc);
+  } catch {
+    return null; // wrong/rotated TOTORO_MASTER_KEY — treat as unavailable
+  }
 }
 
 /** Subscription URL for a plaintext token (panel-reachable base). */
@@ -157,8 +174,9 @@ const subUpdate = z.object({ profileId: z.string().min(1).nullable() });
 export function subRoutes() {
   const routes = new Hono();
 
-  // GET /api/subs — all tokens with their state; plaintext URLs only
-  // exist at issue/rotate time (shown once, then hash-only on disk).
+  // GET /api/subs — all tokens with their state and the current
+  // subscription URL (plaintext is decryptable at rest, so it can always
+  // be re-displayed; legacy hash-only rows return subUrl: null).
   routes.get("/", (c) => {
     const db = getDb();
     const rows = db
@@ -166,6 +184,7 @@ export function subRoutes() {
         id: subTokens.id,
         userId: subTokens.userId,
         tokenTail: subTokens.tokenTail,
+        tokenEnc: subTokens.tokenEnc,
         lastUserAgent: subTokens.lastUserAgent,
         lastAccessAt: subTokens.lastAccessAt,
         accessCount: subTokens.accessCount,
@@ -181,10 +200,15 @@ export function subRoutes() {
     const baseHost = subBaseHost(c.req.header("host"));
     return c.json({
       baseHost,
-      tokens: rows.map((r) => ({
-        ...r,
-        userExpired: !!r.userExpiresAt && r.userExpiresAt <= new Date().toISOString(),
-      })),
+      tokens: rows.map((r) => {
+        const plain = storedPlain(r);
+        const { tokenEnc: _enc, ...rest } = r;
+        return {
+          ...rest,
+          subUrl: plain ? subUrlFor(baseHost, plain) : null,
+          userExpired: !!r.userExpiresAt && r.userExpiresAt <= new Date().toISOString(),
+        };
+      }),
     });
   });
 
@@ -201,11 +225,10 @@ export function subRoutes() {
     const t = newToken();
     const inserted = db
       .insert(subTokens)
-      .values({ id: newId(), userId: user.id, tokenHash: t.hash, tokenTail: t.tail, profileId: body.profileId ?? null })
+      .values({ id: newId(), userId: user.id, tokenHash: t.hash, tokenEnc: encrypt(t.plain), tokenTail: t.tail, profileId: body.profileId ?? null })
       .returning()
       .all();
     const row = inserted[0];
-    subTokenSecrets.set(row.id, t.plain);
     recordAudit({
       actor: actorFrom(c),
       action: "sub.token.create",
@@ -228,6 +251,7 @@ export function subRoutes() {
       .update(subTokens)
       .set({
         tokenHash: t.hash,
+        tokenEnc: encrypt(t.plain),
         tokenTail: t.tail,
         lastUserAgent: null,
         lastAccessAt: null,
@@ -236,7 +260,6 @@ export function subRoutes() {
       .where(eq(subTokens.id, id))
       .returning()
       .all();
-    subTokenSecrets.set(id, t.plain);
     recordAudit({
       actor: actorFrom(c),
       action: "sub.token.rotate",
@@ -277,7 +300,6 @@ export function subRoutes() {
     const [row] = db.select().from(subTokens).where(eq(subTokens.id, id)).all();
     if (!row) return c.json({ error: "token 不存在" }, 404);
     db.delete(subTokens).where(eq(subTokens.id, id)).run();
-    subTokenSecrets.delete(id);
     recordAudit({
       actor: actorFrom(c),
       action: "sub.token.delete",
@@ -318,11 +340,11 @@ export function subRoutes() {
     const id = c.req.param("id");
     const [row] = db.select().from(subTokens).where(eq(subTokens.id, id)).all();
     if (!row) return c.json({ error: "token 不存在" }, 404);
-    const secret = subTokenSecrets.get(id);
+    const secret = storedPlain(row);
     if (!secret) {
       return c.json(
-        { error: "明文 token 仅在签发/重置时展示一次；如需二维码请重置 token" },
-        404,
+        { error: "该 token 创建于旧版本（未存明文）；重置一次即可恢复二维码" },
+        409,
       );
     }
     const baseHost = subBaseHost(c.req.header("host"));
@@ -341,14 +363,6 @@ export function subRoutes() {
 
   return routes;
 }
-
-/**
- * Transient in-memory plaintext cache (per process) so the QR endpoint can
- * re-render the current subscription URL until the panel restarts. Tokens
- * themselves remain hash-only on disk; after a restart the QR endpoint
- * asks for a reset instead of leaking material.
- */
-export const subTokenSecrets = new Map<string, string>();
 
 // ---------- public endpoint ------------------------------------------------------
 

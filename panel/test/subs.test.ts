@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { resetDb } from "./helpers";
 import { buildPayload } from "../src/routes/subs";
 import { renderClash, renderSingbox, renderV2ray, subUserInfo } from "../src/sub/formats";
+import { encrypt } from "../src/lib/crypto";
 
 process.env.TOTORO_MASTER_KEY = "test-sub-key";
 process.env.TOTORO_DATA_DIR = "./.tmp-test-data";
@@ -79,34 +80,51 @@ beforeAll(async () => {
 });
 
 describe("subscription token management", () => {
-  test("issue token returns subUrl once; list shows hash-only state", async () => {
+  test("issue token; list re-displays the URL from encrypted storage", async () => {
     const res = await api("POST", "/api/subs", { userId });
     expect(res.status).toBe(201);
     const { token, subUrl } = (await res.json()) as { token: { id: string }; subUrl: string };
     expect(subUrl).toContain("/sub/totoro_sub_");
     expect(token.id).toBeTruthy();
 
-    // plaintext must not be recoverable from the list
+    // the list re-derives the same plaintext URL from token_enc (AES-GCM)
     const list = await api("GET", "/api/subs");
-    const body = (await list.json()) as { tokens: Array<{ tokenTail: string }> };
+    const body = (await list.json()) as {
+      tokens: Array<{ tokenTail: string; subUrl: string | null; tokenEnc?: string }>;
+    };
     expect(body.tokens.length).toBe(1);
     expect(body.tokens[0].tokenTail.length).toBe(4);
-    expect(JSON.stringify(body)).not.toContain("totoro_sub_");
+    expect(body.tokens[0].subUrl).toBe(subUrl);
+    // the raw ciphertext column must never leak through the API
+    expect(body.tokens[0].tokenEnc).toBeUndefined();
+    expect(JSON.stringify(body)).not.toContain("tokenEnc");
 
     // duplicate issue is rejected
     const dup = await api("POST", "/api/subs", { userId });
     expect(dup.status).toBe(409);
   });
 
+  test("legacy hash-only row: subUrl null until rotated", async () => {
+    const db = getDb();
+    const [row] = db.select().from(subTokens).where(eq(subTokens.userId, userId)).all();
+    db.update(subTokens).set({ tokenEnc: null }).where(eq(subTokens.id, row.id)).run();
+    const list = await api("GET", "/api/subs");
+    const body = (await list.json()) as { tokens: Array<{ id: string; subUrl: string | null }> };
+    const legacy = body.tokens.find((t) => t.id === row.id);
+    expect(legacy?.subUrl).toBeNull();
+    // restore the encrypted plaintext for the rest of the suite
+    const rot = await api("POST", `/api/subs/${row.id}/rotate`);
+    expect(rot.status).toBe(200);
+  });
+
   test("public endpoint serves clash yaml by default", async () => {
     const db = getDb();
     const [row] = db.select().from(subTokens).where(eq(subTokens.userId, userId)).all();
     expect(row).toBeTruthy();
-    // rebuild the plaintext from the same issue call is impossible — fetch
-    // via a fresh issued token: rotate returns the new plaintext URL
-    const rot = await api("POST", `/api/subs/${row.id}/rotate`);
-    expect(rot.status).toBe(200);
-    const { subUrl } = (await rot.json()) as { subUrl: string };
+    // the list already carries the current plaintext URL — no rotate needed
+    const list = await api("GET", "/api/subs");
+    const body = (await list.json()) as { tokens: Array<{ id: string; subUrl: string | null }> };
+    const subUrl = body.tokens.find((t) => t.id === row.id)!.subUrl!;
     const path = subUrl.replace(/^https?:\/\/[^/]+/, "");
 
     const res = await app.request(`http://localhost:5800${path}`);
@@ -121,17 +139,17 @@ describe("subscription token management", () => {
 
     // access log recorded
     const logs = await api("GET", "/api/subs/access-logs");
-    const body = (await logs.json()) as { items: Array<{ outcome: string; username: string | null }> };
-    expect(body.items.length).toBeGreaterThan(0);
-    expect(body.items[0].outcome).toBe("ok");
+    const logsBody = (await logs.json()) as { items: Array<{ outcome: string; username: string | null }> };
+    expect(logsBody.items.length).toBeGreaterThan(0);
+    expect(logsBody.items[0].outcome).toBe("ok");
   });
 
   test("three formats are all served", async () => {
     const db = getDb();
     const [row] = db.select().from(subTokens).where(eq(subTokens.userId, userId)).all();
-    // rotate to obtain plaintext
-    const rot = await api("POST", `/api/subs/${row.id}/rotate`);
-    const { subUrl } = (await rot.json()) as { subUrl: string };
+    const list = await api("GET", "/api/subs");
+    const body = (await list.json()) as { tokens: Array<{ id: string; subUrl: string | null }> };
+    const subUrl = body.tokens.find((t) => t.id === row.id)!.subUrl!;
     const base = subUrl.split("?")[0].replace(/^https?:\/\/[^/]+/, "");
 
     const sb = await app.request(`http://localhost:5800${base}?target=singbox`);
@@ -194,16 +212,12 @@ describe("subscription token management", () => {
   test("revoke token → endpoint 404s", async () => {
     const db = getDb();
     const [row] = db.select().from(subTokens).where(eq(subTokens.userId, userId)).all();
+    const list = await api("GET", "/api/subs");
+    const body = (await list.json()) as { tokens: Array<{ id: string; subUrl: string | null }> };
+    const subUrl = body.tokens.find((t) => t.id === row.id)!.subUrl!;
+    const path = subUrl.replace(/^https?:\/\/[^/]+/, "");
     const del = await api("DELETE", `/api/subs/${row.id}`);
     expect(del.status).toBe(200);
-    // need plaintext to confirm 404 — old plaintext is unknown; issue+rotate+delete
-    const re = await api("POST", "/api/subs", { userId });
-    expect(re.status).toBe(201);
-    const { token } = (await re.json()) as { token: { id: string } };
-    const rot = await api("POST", `/api/subs/${token.id}/rotate`);
-    const { subUrl } = (await rot.json()) as { subUrl: string };
-    const path = subUrl.replace(/^https?:\/\/[^/]+/, "");
-    await api("DELETE", `/api/subs/${token.id}`);
     const res = await app.request(`http://localhost:5800${path}`);
     expect(res.status).toBe(404);
   });

@@ -279,9 +279,11 @@ export const serverLogs = sqliteTable(
 /**
  * Per-user subscription tokens (stage 8, HYPE-89). One token per user;
  * the token secretly identifies the user on the public /sub/:token
- * endpoint (no panel login). Tokens are random 24-byte base64url values,
- * stored as SHA-256 hashes — the plaintext value is only shown once at
- * creation/rotation time.
+ * endpoint (no panel login). Tokens are random 24-byte base64url values
+ * stored twice: as a SHA-256 hash (lookup key) and AES-GCM encrypted
+ * (token_enc) so the panel can always re-display the subscription URL
+ * and QR code. Its plaintext sensitivity is bounded by the credentials
+ * it unwraps, which are themselves stored decryptable.
  */
 export const subTokens = sqliteTable(
   "sub_tokens",
@@ -292,6 +294,8 @@ export const subTokens = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     /** SHA-256 hex of the bearer token; lookup key for /sub/:token. */
     tokenHash: text("token_hash").notNull(),
+    /** AES-256-GCM encrypted plaintext token; null for legacy hash-only rows. */
+    tokenEnc: text("token_enc"),
     /** Last 4 chars of the plaintext token for UI identification. */
     tokenTail: text("token_tail").notNull(),
     /** Client app label of the last fetch (User-Agent), for the UI. */
