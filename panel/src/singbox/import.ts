@@ -135,12 +135,12 @@ export type ImportPlan = {
 
 // ---------- helpers ----------------------------------------------------------
 
-const TAG_ALLOWED = /^[a-zA-Z0-9_-]+$/;
+const TAG_FORBIDDEN = /[^a-zA-Z0-9_ -]/;
 
 /** Sanitize a remote tag into the panel's tag rules; `used` tracks collisions. */
 export function sanitizeTag(rawTag: string, used: Set<string>): { tag: string; renamed: boolean } {
-  let base = (rawTag || "").trim().replace(/\s+/g, "-");
-  if (!base || !TAG_ALLOWED.test(base)) base = "imported-inbound";
+  let base = (rawTag || "").trim().replace(/\s+/g, "-").replace(TAG_FORBIDDEN, "");
+  if (!base) base = "imported-inbound";
   if (base.length > 64) base = base.slice(0, 64);
   let tag = base;
   let n = 2;
