@@ -1,0 +1,282 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, type Inbound, type LocalEgressSettings, type LocalEgressStatus, type Server } from "../api";
+
+type Msg = { kind: "ok" | "err" | "warn"; text: string } | null;
+
+/**
+ * 本机出口 (HYPE-96): manage the panel machine's own mixed (HTTP+SOCKS)
+ * ingress on the local sing-box instance, chained to a remote node.
+ */
+export default function EgressPage() {
+  const [cfg, setCfg] = useState<LocalEgressSettings | null>(null);
+  const [status, setStatus] = useState<LocalEgressStatus | null>(null);
+  const [servers, setServers] = useState<Server[]>([]);
+  const [inbounds, setInbounds] = useState<Record<string, Inbound[]>>({});
+  const [enabled, setEnabled] = useState(false);
+  const [listenHost, setListenHost] = useState("127.0.0.1");
+  const [port, setPort] = useState("2080");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [chainServerId, setChainServerId] = useState("");
+  const [chainInboundId, setChainInboundId] = useState("");
+  const [msg, setMsg] = useState<Msg>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [cfgRes, statusRes] = await Promise.all([api.egressGet(), api.egressStatus()]);
+      setCfg(cfgRes);
+      setStatus(statusRes);
+      setEnabled(cfgRes.enabled);
+      setListenHost(cfgRes.listenHost);
+      setPort(String(cfgRes.port));
+      setUsername(cfgRes.auth.username);
+      setPassword(""); // never round-trip the password
+      setChainServerId(cfgRes.chainServerId ?? "");
+      setChainInboundId(cfgRes.chainInboundId ?? "");
+    } catch (err) {
+      setMsg({ kind: "err", text: (err as Error).message });
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    api
+      .servers()
+      .then((list) => {
+        setServers(list);
+        // preload inbounds per server for the chain selector
+        Promise.all(
+          list.map((s) =>
+            api
+              .inbounds(s.id)
+              .then((inbs) => [s.id, inbs] as const)
+              .catch(() => [s.id, [] as Inbound[]] as const),
+          ),
+        ).then((entries) => setInbounds(Object.fromEntries(entries)));
+      })
+      .catch(() => setServers([]));
+  }, [load]);
+
+  const chainCandidates = useMemo(() => {
+    const rows: { serverId: string; serverName: string; inbound: Inbound }[] = [];
+    for (const s of servers) {
+      for (const inb of inbounds[s.id] ?? []) {
+        if (inb.enabled) rows.push({ serverId: s.id, serverName: s.name, inbound: inb });
+      }
+    }
+    return rows;
+  }, [servers, inbounds]);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      const body: Record<string, unknown> = {
+        enabled,
+        listenHost,
+        port: Number(port),
+      };
+      if (username || password) body.auth = { username, password };
+      else body.auth = { username: "", password: "" };
+      body.chainServerId = chainServerId;
+      body.chainInboundId = chainServerId ? chainInboundId : "";
+      const r = await api.egressUpdate(body);
+      setMsg(
+        r.ok
+          ? {
+              kind: r.degraded ? "warn" : "ok",
+              text: r.degraded
+                ? `已应用，但链路目标不可用，出口降级为 direct：${r.degraded}`
+                : "已应用（渲染 → sing-box check → 写入 → 重启）",
+            }
+          : { kind: "err", text: r.error ?? "应用失败" },
+      );
+      await load();
+    } catch (err) {
+      setMsg({ kind: "err", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const lifecycle = async (action: "start" | "stop") => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = action === "start" ? await api.egressStart() : await api.egressStop();
+      setMsg(r.ok ? { kind: "ok", text: action === "start" ? "已启动" : "已停止" } : { kind: "err", text: r.error ?? "操作失败" });
+      await load();
+    } catch (err) {
+      setMsg({ kind: "err", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selectedServer = servers.find((s) => s.id === chainServerId);
+
+  return (
+    <div className="space-y-4">
+      <h1 className="text-lg font-semibold">本机出口</h1>
+      <p className="max-w-3xl text-sm text-zinc-500">
+        在本机 sing-box 实例上开放一个 HTTP + SOCKS 混合入站（127.0.0.1:端口），并把流量转发到所选远端节点
+        （VLESS+Reality / Hysteria2）。本机脚本设置 <code className="text-zinc-400">http_proxy=http://127.0.0.1:端口</code>{" "}
+        即可从远端服务器 IP 出网；链路目标不可用时自动降级为直连。仅监听 127.0.0.1 时不设账号密码，监听非回环地址时建议开启认证。
+      </p>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <form className="card space-y-3" onSubmit={save}>
+          <h2 className="text-sm font-medium text-zinc-300">出口设置</h2>
+          <div className="flex items-center gap-2">
+            <input
+              id="egress-enabled"
+              type="checkbox"
+              className="h-4 w-4"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+            />
+            <label htmlFor="egress-enabled" className="text-sm text-zinc-300">
+              启用本机出口
+            </label>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="label">监听地址</label>
+              <input className="input" value={listenHost} onChange={(e) => setListenHost(e.target.value)} placeholder="127.0.0.1" />
+            </div>
+            <div>
+              <label className="label">监听端口</label>
+              <input className="input" type="number" min={1} max={65535} value={port} onChange={(e) => setPort(e.target.value)} />
+            </div>
+            <div>
+              <label className="label">回退出站</label>
+              <input className="input" value="direct（不可用自动降级）" disabled />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="label">认证用户名（可选）</label>
+              <input className="input" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="留空 = 无认证" />
+            </div>
+            <div>
+              <label className="label">
+                认证密码{cfg?.auth.hasPassword ? "（已设置，留空保持不变）" : "（可选）"}
+              </label>
+              <input
+                className="input"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={cfg?.auth.hasPassword ? "••••••••" : "留空 = 无认证"}
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="label">链路服务器</label>
+              <select className="input" value={chainServerId} onChange={(e) => { setChainServerId(e.target.value); setChainInboundId(""); }}>
+                <option value="">（不链路，仅直连）</option>
+                {servers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label">链路节点</label>
+              <select
+                className="input"
+                value={chainInboundId}
+                onChange={(e) => setChainInboundId(e.target.value)}
+                disabled={!chainServerId}
+              >
+                <option value="">{chainServerId ? "选择节点…" : "先选择服务器"}</option>
+                {(inbounds[chainServerId] ?? []).map((inb) => (
+                  <option key={inb.id} value={inb.id}>
+                    {inb.tag}（{inb.type === "vless" ? "VLESS" : "Hysteria2"} :{inb.listenPort}）
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          {selectedServer?.publicHost && chainInboundId && (
+            <p className="text-xs text-zinc-500">
+              出口 IP：{selectedServer.publicHost}
+            </p>
+          )}
+          {msg && (
+            <div className={`text-sm ${msg.kind === "ok" ? "text-emerald-400" : msg.kind === "warn" ? "text-amber-400" : "text-red-400"}`}>
+              {msg.text}
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            <button className="btn-primary" disabled={busy}>
+              {busy ? "应用中…" : "保存并应用"}
+            </button>
+            <span className="text-xs text-zinc-600">保存即走标准 apply 流水线，失败不影响现有配置。</span>
+          </div>
+        </form>
+
+        <div className="card space-y-3">
+          <h2 className="text-sm font-medium text-zinc-300">运行状态</h2>
+          {status ? (
+            <div className="space-y-1.5 text-sm text-zinc-300">
+              <div className="flex justify-between">
+                <span className="text-zinc-500">功能开关</span>
+                <span className={cfg?.enabled ? "text-emerald-400" : "text-zinc-400"}>
+                  {cfg?.enabled ? "已启用" : "未启用"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-zinc-500">本机 sing-box</span>
+                <span className={status.running ? "text-emerald-400" : "text-red-400"}>
+                  {status.running ? `运行中（PID ${status.pid ?? "-"}）` : "未运行"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-zinc-500">混合入站</span>
+                <span>{cfg?.enabled ? `${status.listenHost}:${status.port}` : "-"}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-zinc-500">链路目标</span>
+                <span>
+                  {status.chain === null
+                    ? "未配置"
+                    : status.chain.ok
+                      ? `✓ ${status.chain.tag}`
+                      : `✗ ${status.chain.reason}`}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-zinc-500">最近配置应用</span>
+                <span>
+                  {status.appliedAt ? new Date(status.appliedAt).toLocaleString("zh-CN", { hour12: false }) : "—"}
+                  {status.applyStatus ? `（${status.applyStatus === "ok" ? "成功" : "失败"}）` : ""}
+                </span>
+              </div>
+              {status.lastError && (
+                <div className="rounded-lg bg-red-950/40 p-2 text-xs text-red-400">{status.lastError}</div>
+              )}
+            </div>
+          ) : (
+            <div className="text-sm text-zinc-500">加载中…</div>
+          )}
+          <div className="flex gap-2 pt-1">
+            <button className="btn-ghost" disabled={busy} onClick={() => lifecycle("start")}>
+              启动本机 sing-box
+            </button>
+            <button className="btn-ghost" disabled={busy} onClick={() => lifecycle("stop")}>
+              停止
+            </button>
+          </div>
+          <p className="text-xs text-zinc-600">
+            使用示例（PowerShell）：<code className="text-zinc-500">$env:HTTPS_PROXY="http://127.0.0.1:{cfg?.port ?? 2080}"</code>
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

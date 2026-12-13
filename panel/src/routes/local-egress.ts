@@ -42,6 +42,26 @@ function publicEgress(cfg: LocalEgressConfig) {
   };
 }
 
+/** The egress-mixed listen host/port of the last applied config, if any. */
+function parseAppliedListenPort(configJson: unknown): number | null {
+  try {
+    const cfg = JSON.parse(String(configJson ?? ""));
+    const mixed = (cfg.inbounds ?? []).find((i: { tag?: string }) => i.tag === "egress-mixed");
+    return mixed?.listen_port ?? null;
+  } catch {
+    return null;
+  }
+}
+function parseAppliedListenHost(configJson: unknown): string | null {
+  try {
+    const cfg = JSON.parse(String(configJson ?? ""));
+    const mixed = (cfg.inbounds ?? []).find((i: { tag?: string }) => i.tag === "egress-mixed");
+    return mixed?.listen ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function localEgressRoutes() {
   const routes = new Hono();
 
@@ -82,7 +102,11 @@ export function localEgressRoutes() {
       });
     }
 
-    const conflict = await egressPortConflict(next);
+    const conflict = await egressPortConflict(next, {
+      running: statusLocal(LOCAL_SERVER_ID).running,
+      appliedPort: parseAppliedListenPort(db.select().from(configState).where(eq(configState.serverId, LOCAL_SERVER_ID)).all()[0]?.configJson),
+      appliedHost: parseAppliedListenHost(db.select().from(configState).where(eq(configState.serverId, LOCAL_SERVER_ID)).all()[0]?.configJson),
+    });
     if (conflict) {
       recordAudit({
         actor,

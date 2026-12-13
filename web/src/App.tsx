@@ -14,12 +14,14 @@ import LiveConnectionsPage from "./pages/LiveConnections";
 import DevicesPage from "./pages/Devices";
 import LogsPage from "./pages/Logs";
 import TrafficPage from "./pages/Traffic";
+import EgressPage from "./pages/Egress";
 import PlaceholderPage from "./pages/Placeholder";
 import SettingsPage from "./pages/Settings";
 
 type Route =
   | "dashboard"
   | "servers"
+  | "egress"
   | "live-connections"
   | "devices"
   | "traffic"
@@ -35,6 +37,7 @@ type Route =
 const NAV: { key: Route; label: string; icon: string; phase?: string }[] = [
   { key: "dashboard", label: "仪表盘", icon: "🏠" },
   { key: "servers", label: "服务器", icon: "🖧" },
+  { key: "egress", label: "本机出口", icon: "🚪" },
   { key: "live-connections", label: "实时连接", icon: "📡" },
   { key: "devices", label: "设备", icon: "📱" },
   { key: "traffic", label: "流量统计", icon: "📊" },
@@ -157,6 +160,7 @@ export default function App() {
         <ErrorBoundary>
           {route === "dashboard" && <DashboardPage />}
           {route === "servers" && <ServersPage />}
+          {route === "egress" && <EgressPage />}
           {route === "live-connections" && <LiveConnectionsPage servers={servers} />}
           {route === "devices" && <DevicesPage servers={servers} />}
           {route === "traffic" && <TrafficPage />}

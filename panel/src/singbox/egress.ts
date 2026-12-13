@@ -106,11 +106,24 @@ export function egressStatusInput(egress: LocalEgressConfig, localServerId: stri
  * port must actually be bindable on the configured listen host, otherwise
  * sing-box would start and immediately die (or steal another service's
  * port semantics).
+ *
+ * Exception: when our own managed local sing-box is already running with
+ * the egress bound to exactly this address (i.e. the user is EDITING a
+ * live egress — changing auth or chain target), the re-bind succeeds after
+ * the restart, so our own listener must not be reported as a conflict.
  */
 export async function egressPortConflict(
   egress: LocalEgressConfig,
+  ctx: { running: boolean; appliedPort?: number | null; appliedHost?: string | null } = { running: false },
 ): Promise<string | null> {
   if (!egress.enabled) return null;
+  if (
+    ctx.running &&
+    ctx.appliedPort === egress.port &&
+    (ctx.appliedHost ?? "127.0.0.1") === egress.listenHost
+  ) {
+    return null;
+  }
   const free = await isPortFree(egress.listenHost, egress.port);
   if (!free) {
     return `端口 ${egress.listenHost}:${egress.port} 已被占用，请更换端口或停止占用进程`;
