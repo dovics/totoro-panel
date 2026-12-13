@@ -45,9 +45,16 @@ describe("first-boot setup flow", () => {
     const bad = await api("POST", "/api/auth/setup", { username: "owner", password: "short" });
     expect(bad.status).toBe(400);
 
-    // setup succeeds with valid values
+    // setup succeeds with valid values; response signs the user in directly
     const ok = await api("POST", "/api/auth/setup", { username: "owner", password: "s3cretpass" });
     expect(ok.status).toBe(200);
+    expect(((await ok.json()) as any).username).toBe("owner");
+    expect(cookie).toContain("totoro_session=");
+
+    // the setup-issued session cookie grants immediate API access
+    const me = await api("GET", "/api/auth/me");
+    expect(me.status).toBe(200);
+    expect(((await me.json()) as any)).toMatchObject({ authenticated: true, username: "owner" });
 
     // setup_done flagged in settings; second setup rejected
     const flag = getDb().select().from(settings).where(eq(settings.key, "setup_done")).all()[0];
