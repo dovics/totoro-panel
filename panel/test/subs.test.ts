@@ -4,7 +4,7 @@ import { getDb } from "../src/db";
 import { users, userInbound, inbounds, servers, subTokens, subAccessLogs } from "../src/db/schema";
 import { eq } from "drizzle-orm";
 import { resetDb } from "./helpers";
-import { buildPayload } from "../src/routes/subs";
+import { buildPayload, sniffFormat } from "../src/routes/subs";
 import { renderClash, renderSingbox, renderV2ray, subUserInfo } from "../src/sub/formats";
 import { encrypt } from "../src/lib/crypto";
 
@@ -163,6 +163,70 @@ describe("subscription token management", () => {
     const b64 = await v2.text();
     const decoded = Buffer.from(b64, "base64").toString("utf8");
     expect(decoded).toMatch(/^vless:\/\//);
+  });
+
+  test("explicit target beats User-Agent sniffing", async () => {
+    const db = getDb();
+    const [row] = db.select().from(subTokens).where(eq(subTokens.userId, userId)).all();
+    const list = await api("GET", "/api/subs");
+    const body = (await list.json()) as { tokens: Array<{ id: string; subUrl: string | null }> };
+    const base = body.tokens.find((t) => t.id === row.id)!.subUrl!.split("?")[0].replace(/^https?:\/\/[^/]+/, "");
+
+    // sing-box UA but explicit clash target → YAML wins
+    const res = await app.request(`http://localhost:5800${base}?target=clash`, {
+      headers: { "user-agent": "SFI/1.2.3 (iPhone; sing-box 1.14.9)" },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/yaml");
+  });
+
+  test("no target: format follows User-Agent (sing-box / v2ray / default clash)", async () => {
+    const db = getDb();
+    const [row] = db.select().from(subTokens).where(eq(subTokens.userId, userId)).all();
+    const list = await api("GET", "/api/subs");
+    const body = (await list.json()) as { tokens: Array<{ id: string; subUrl: string | null }> };
+    const base = body.tokens.find((t) => t.id === row.id)!.subUrl!.split("?")[0].replace(/^https?:\/\/[^/]+/, "");
+
+    // sing-box family (SFI = iOS sing-box client)
+    const sfi = await app.request(`http://localhost:5800${base}`, {
+      headers: { "user-agent": "SFI/1.10.1 (iPhone; iOS 18.0) sing-box/1.14.9" },
+    });
+    expect(sfi.status).toBe(200);
+    expect(sfi.headers.get("content-type")).toContain("application/json");
+    const sfiJson = (await sfi.json()) as { outbounds: Array<{ type: string }> };
+    expect(sfiJson.outbounds.some((o) => o.type === "vless")).toBe(true);
+
+    // v2ray family
+    const v2 = await app.request(`http://localhost:5800${base}`, {
+      headers: { "user-agent": "v2rayNG/1.9.16" },
+    });
+    expect(v2.status).toBe(200);
+    const decoded = Buffer.from(await v2.text(), "base64").toString("utf8");
+    expect(decoded).toMatch(/^vless:\/\//);
+
+    // clash meta / unknown clients keep the legacy YAML behavior
+    for (const ua of ["clash.meta/1.19.0", "ClashforWindows/0.20.39", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"] ) {
+      const res = await app.request(`http://localhost:5800${base}`, {
+        headers: { "user-agent": ua },
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toContain("text/yaml");
+    }
+  });
+
+  test("sniffFormat unit coverage", () => {
+    expect(sniffFormat("SFI/1.10.1 (iPhone; iOS 18.0) sing-box/1.14.9")).toBe("singbox");
+    expect(sniffFormat("SFA/1.14.9 (Android arm64)")).toBe("singbox");
+    expect(sniffFormat("SFM/1.2 (Macintosh)")).toBe("singbox");
+    expect(sniffFormat("Karing/1.0; sing-box core")).toBe("singbox");
+    expect(sniffFormat("Hiddify-Next/2.0")).toBe("singbox");
+    expect(sniffFormat("v2rayNG/1.9.16")).toBe("v2ray");
+    expect(sniffFormat("Shadowrocket/2.2.45 (iPhone)")).toBe("v2ray");
+    expect(sniffFormat("Streisand/1.0")).toBe("v2ray");
+    expect(sniffFormat("clash.meta/1.19.0")).toBe("clash");
+    expect(sniffFormat("Clash Verge/2.0")).toBe("clash");
+    expect(sniffFormat("Mozilla/5.0")).toBe("clash");
+    expect(sniffFormat("")).toBe("clash");
   });
 
   test("disabled user → empty node list; disabled inbound disappears", async () => {

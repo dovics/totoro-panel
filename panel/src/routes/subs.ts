@@ -422,7 +422,13 @@ export function publicSubRoutes() {
     }
     sweepBuckets();
 
-    const formatRaw = c.req.query("target") ?? c.req.query("format") ?? "clash";
+    // explicit ?target=/​?format= wins; otherwise sniff the User-Agent so one
+    // link (and one QR code) serves every client: sing-box apps (SFI/SFA/SFM,
+    // Hiddify, Karing…) get JSON, v2ray-family apps get base64 share URIs,
+    // everything else (Clash Meta / Stash / Shadowrocket / browsers) gets
+    // Clash Meta YAML as before.
+    const explicit = c.req.query("target") ?? c.req.query("format") ?? null;
+    const formatRaw = explicit ?? (ua ? sniffFormat(ua) : "clash");
     const [row] = db.select().from(subTokens).where(eq(subTokens.tokenHash, hashToken(token))).all();
     if (!row) {
       recordAccess({ tokenId: null, outcome: "invalid", format: formatRaw, ip, userAgent: ua });
@@ -464,6 +470,23 @@ function parseFormat(raw: string): "clash" | "singbox" | "v2ray" {
   const v = raw.toLowerCase();
   if (v === "singbox" || v === "sing-box") return "singbox";
   if (v === "v2ray" || v === "base64") return "v2ray";
+  return "clash";
+}
+
+/**
+ * Guess the subscription format from a client User-Agent (lower-cased
+ * before matching). Order matters: check sing-box and v2ray families
+ * first, then fall back to Clash Meta / Shadowrocket / anything else.
+ * Never throws — unknown UAs simply get "clash".
+ */
+export function sniffFormat(userAgent: string): "clash" | "singbox" | "v2ray" {
+  const ua = userAgent.toLowerCase();
+  if (ua.includes("sing-box") || ua.includes("sfi") || ua.includes("sfa") || ua.includes("sfm") || ua.includes("sft") || ua.includes("karing") || ua.includes("hiddify")) {
+    return "singbox";
+  }
+  if (ua.includes("v2rayng") || ua.includes("v2rayn") || ua.includes("shadowrocket") || ua.includes("streisand") || ua.includes("karing-client") || ua.includes("hap")) {
+    return "v2ray";
+  }
   return "clash";
 }
 
