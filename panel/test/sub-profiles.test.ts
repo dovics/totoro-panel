@@ -87,7 +87,15 @@ describe("sub profiles: bootstrap default", () => {
 
     const clashLegacy = renderClash(payload);
     const clashProfile = renderClash(payload, { profile });
-    expect(clashProfile.body).toBe(clashLegacy.body);
+    // The rendered body embeds `# updated: <now>`; strip that volatile
+    // header before comparing so the assertion doesn't flake when the
+    // clock ticks between the two renders (seen ~1 in 10 runs).
+    const stripStamp = (body: string) =>
+      body
+        .split("\n")
+        .filter((l) => !l.startsWith("# updated:"))
+        .join("\n");
+    expect(stripStamp(clashProfile.body)).toBe(stripStamp(clashLegacy.body));
   });
 });
 
