@@ -12,6 +12,12 @@ import {
   sealSecret,
   type ServerAuthMode,
 } from "../lib/server-secrets";
+import {
+  bootstrapState,
+  bootstrapServer,
+  type BootstrapStep,
+  type Protocol,
+} from "../singbox/bootstrap";
 
 /**
  * Server registry (stage 1). `type='local'` is the panel-managed local
@@ -316,6 +322,96 @@ export function serverRoutes() {
 
     if (!result.ok) return c.json({ ok: false, error: result.error }, 502);
     return c.json({ ok: true, message: result.message });
+  });
+
+  // GET /:id/bootstrap-state — wizard state: which defaults already exist
+  routes.get("/:id/bootstrap-state", (c) => {
+    const db = getDb();
+    const id = c.req.param("id");
+    const [row] = db.select().from(servers).where(eq(servers.id, id)).all();
+    if (!row) return c.json({ error: "服务器不存在" }, 404);
+    return c.json(bootstrapState(id));
+  });
+
+  // POST /:id/bootstrap — one-shot wizard: default inbounds + default user
+  // + render/deploy. Idempotent: existing tags/usernames are skipped, a
+  // fully bootstrapped server with no deploy need returns alreadyBootstrapped.
+  const bootstrapBody = z.object({
+    protocols: z.array(z.enum(["vless", "hysteria2"])).optional(),
+    vlessPort: z.number().int().min(1).max(65535).optional(),
+    hy2Port: z.number().int().min(1).max(65535).optional(),
+    adminUsername: z.string().min(1).max(64).optional(),
+    deployAfter: z.boolean().optional(),
+  });
+  routes.post("/:id/bootstrap", zValidator("json", bootstrapBody), async (c) => {
+    const db = getDb();
+    const id = c.req.param("id");
+    const [row] = db.select().from(servers).where(eq(servers.id, id)).all();
+    if (!row) return c.json({ error: "服务器不存在" }, 404);
+    if (row.type === "ssh" && !row.host) {
+      return c.json({ error: "服务器未配置 SSH 主机" }, 400);
+    }
+    const body = c.req.valid("json");
+    const actor = actorFrom(c);
+    const ip = c.req.header("x-forwarded-for") ?? null;
+
+    recordAudit({
+      actor,
+      action: "server.bootstrap",
+      target: `server:${id}`,
+      detail: `开始接入向导：protocols=[${(body.protocols ?? ["vless", "hysteria2"]).join(", ")}] username=${body.adminUsername ?? "(面板管理员)"} deployAfter=${body.deployAfter !== false}`,
+      ip,
+    });
+
+    const result = await bootstrapServer(id, body as {
+      protocols?: Protocol[];
+      vlessPort?: number;
+      hy2Port?: number;
+      adminUsername?: string;
+      deployAfter?: boolean;
+    });
+
+    // Every sub-step lands in the audit trail: bootstrap.<step> entries
+    // describe what was created/skipped/failed, plus the SSH commands of
+    // the remote deploy pipeline for traceability.
+    for (const step of result.steps) {
+      recordAudit({
+        actor,
+        action: `server.bootstrap.${step.step.replace(/[^a-z0-9-]/gi, "")}`,
+        target: `server:${id}`,
+        detail: `${step.ok ? "✓" : "✗"} ${step.detail}`,
+        ip,
+      });
+      if (step.outputs?.length) {
+        recordAudit({
+          actor,
+          action: "server.remote-commands",
+          target: `server:${id}`,
+          detail: step.outputs.map((o) => `$ ${o.command}`).join("\n"),
+          ip,
+        });
+      }
+    }
+    if (!result.ok) {
+      recordAudit({
+        actor,
+        action: "server.bootstrap",
+        target: `server:${id}`,
+        detail: `接入向导失败：${result.error ?? "未知错误"}（已创建的节点/用户保留，可重试或手动部署）`,
+        ip,
+      });
+      return c.json(result, 422);
+    }
+    recordAudit({
+      actor,
+      action: "server.bootstrap",
+      target: `server:${id}`,
+      detail: result.alreadyBootstrapped
+        ? `接入向导：全部已就绪（alreadyBootstrapped）`
+        : `接入向导完成：${result.inboundIds.length} 个入站、用户 ${result.username ?? "-"}${result.revision ? `，快照 r${result.revision}` : ""}`,
+      ip,
+    });
+    return c.json(result);
   });
 
   return routes;
