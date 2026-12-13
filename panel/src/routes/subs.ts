@@ -1,0 +1,425 @@
+import { Hono } from "hono";
+import { createHash, randomBytes } from "node:crypto";
+import { eq, inArray, desc, lte, sql } from "drizzle-orm";
+import { z } from "zod";
+import { zValidator } from "@hono/zod-validator";
+import { getDb } from "../db";
+import { users, userInbound, inbounds, servers, subTokens, subAccessLogs } from "../db/schema";
+import { newId } from "../lib/auth";
+import { actorFrom, recordAudit } from "../lib/audit";
+import { ipOf } from "./route-helpers";
+import { decrypt } from "../lib/crypto";
+import { isExpired } from "../singbox/render";
+import { quotaUsage } from "../lib/quota";
+import { renderSubscription, subBaseHost, type SubPayload, type SubNodeInput } from "../sub/formats";
+
+/**
+ * Subscription management + public subscription endpoint (stage 8, HYPE-89).
+ *
+ * Panel side (session-guarded, mounted under /api):
+ *   GET    /api/subs                tokens for all users with their state
+ *   POST   /api/subs                issue a token for a user
+ *   POST   /api/subs/:id/rotate     rotate (revoke + reissue in one action)
+ *   DELETE /api/subs/:id            revoke a token
+ *   GET    /api/subs/access-logs    recent access trail
+ *   GET    /api/subs/:id/qr         PNG QR code of the subscription URL
+ *
+ * Public endpoint (NO panel auth; the token IS the credential):
+ *   GET /sub/:token?target=clash|singbox|v2ray
+ *
+ * Security: tokens are random 24-byte base64url strings with a fixed
+ * prefix; only the SHA-256 hash is stored on disk. The plaintext URL is
+ * returned exactly once at issue/rotate time and cached transiently in
+ * memory for the QR endpoint. The public route is rate limited with a
+ * token bucket (per IP + global cap). Every hit — valid or not — is
+ * recorded in sub_access_logs.
+ */
+
+const SUB_PLAIN_PREFIX = "totoro_sub_";
+
+function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function newToken(): { plain: string; hash: string; tail: string } {
+  const raw = randomBytes(24).toString("base64url");
+  const plain = `${SUB_PLAIN_PREFIX}${raw}`;
+  return { plain, hash: hashToken(plain), tail: raw.slice(-4) };
+}
+
+/** Subscription URL for a plaintext token (panel-reachable base). */
+export function subUrlFor(baseHost: string, token: string, target?: string): string {
+  const t = target ? `?target=${target}` : "";
+  return `http://${baseHost}/sub/${token}${t}`;
+}
+
+/** Collect the node list a subscription must expose for one user. */
+export function buildPayload(
+  user: Pick<typeof users.$inferSelect, "id" | "username" | "enabled" | "expiresAt" | "quotaBytes" | "quotaReset" | "createdAt" | "note" | "updatedAt">,
+): SubPayload {
+  const db = getDb();
+  const usage = quotaUsage(user);
+  const usable = user.enabled && !isExpired(user);
+
+  const nodes: SubNodeInput[] = [];
+  if (usable) {
+    const links = db.select().from(userInbound).where(eq(userInbound.userId, user.id)).all();
+    const linkByInbound = new Map(links.map((l) => [l.inboundId, l]));
+    const inbs = links.length
+      ? db.select().from(inbounds).where(inArray(inbounds.id, [...linkByInbound.keys()])).all()
+      : [];
+    const hostCache = new Map<string, string>();
+    for (const inb of inbs) {
+      if (!inb.enabled) continue;
+      const link = linkByInbound.get(inb.id)!;
+      let host = hostCache.get(inb.serverId);
+      if (host === undefined) {
+        const [srv] = db.select().from(servers).where(eq(servers.id, inb.serverId)).all();
+        host = srv?.publicHost || "127.0.0.1";
+        hostCache.set(inb.serverId, host);
+      }
+      let credential: { uuid?: string; password?: string } = {};
+      try {
+        credential = JSON.parse(decrypt(link.credential));
+      } catch {
+        continue; // broken credential row — skip rather than emit a dead node
+      }
+      nodes.push({ inbound: inb, credential, host, username: user.username });
+    }
+  }
+  return {
+    nodes,
+    user: {
+      username: user.username,
+      usedBytes: usage.usedBytes,
+      quotaBytes: user.quotaBytes,
+      expiresAt: user.expiresAt,
+    },
+  };
+}
+
+// ---------- rate limiting (token bucket) ---------------------------------------
+
+type Bucket = { tokens: number; last: number };
+const bucketsByIp = new Map<string, Bucket>();
+let lastSweep = Date.now();
+
+const RATE_CAPACITY = Number(process.env.TOTORO_SUB_RATE ?? 30); // burst
+const RATE_REFILL_PER_SEC = RATE_CAPACITY / 60; // sustained: 30 req/min per IP
+const GLOBAL_RATE_CAPACITY = 300;
+const GLOBAL_REFILL_PER_SEC = 5;
+
+function takeToken(key: string, capacity: number, refillPerSec: number): boolean {
+  const now = Date.now();
+  let b = bucketsByIp.get(key);
+  if (!b) {
+    b = { tokens: capacity, last: now };
+    bucketsByIp.set(key, b);
+  }
+  b.tokens = Math.min(capacity, b.tokens + ((now - b.last) / 1000) * refillPerSec);
+  b.last = now;
+  if (b.tokens < 1) return false;
+  b.tokens -= 1;
+  return true;
+}
+
+function sweepBuckets() {
+  const now = Date.now();
+  if (now - lastSweep < 300_000) return;
+  lastSweep = now;
+  for (const [key, b] of bucketsByIp) {
+    if (now - b.last > 3_600_000) bucketsByIp.delete(key);
+  }
+}
+
+// ---------- panel-side routes ----------------------------------------------------
+
+const subCreate = z.object({ userId: z.string().min(1) });
+
+export function subRoutes() {
+  const routes = new Hono();
+
+  // GET /api/subs — all tokens with their state; plaintext URLs only
+  // exist at issue/rotate time (shown once, then hash-only on disk).
+  routes.get("/", (c) => {
+    const db = getDb();
+    const rows = db
+      .select({
+        id: subTokens.id,
+        userId: subTokens.userId,
+        tokenTail: subTokens.tokenTail,
+        lastUserAgent: subTokens.lastUserAgent,
+        lastAccessAt: subTokens.lastAccessAt,
+        accessCount: subTokens.accessCount,
+        createdAt: subTokens.createdAt,
+        username: users.username,
+        userEnabled: users.enabled,
+        userExpiresAt: users.expiresAt,
+      })
+      .from(subTokens)
+      .leftJoin(users, eq(subTokens.userId, users.id))
+      .all();
+    const baseHost = subBaseHost(c.req.header("host"));
+    return c.json({
+      baseHost,
+      tokens: rows.map((r) => ({
+        ...r,
+        userExpired: !!r.userExpiresAt && r.userExpiresAt <= new Date().toISOString(),
+      })),
+    });
+  });
+
+  // POST /api/subs — issue a token; returns the plaintext URL exactly once
+  routes.post("/", zValidator("json", subCreate), (c) => {
+    const db = getDb();
+    const body = c.req.valid("json");
+    const [user] = db.select().from(users).where(eq(users.id, body.userId)).all();
+    if (!user) return c.json({ error: "用户不存在" }, 404);
+    const existing = db.select().from(subTokens).where(eq(subTokens.userId, user.id)).all();
+    if (existing.length) {
+      return c.json({ error: "该用户已有订阅 token，请使用重置功能" }, 409);
+    }
+    const t = newToken();
+    const inserted = db
+      .insert(subTokens)
+      .values({ id: newId(), userId: user.id, tokenHash: t.hash, tokenTail: t.tail })
+      .returning()
+      .all();
+    const row = inserted[0];
+    subTokenSecrets.set(row.id, t.plain);
+    recordAudit({
+      actor: actorFrom(c),
+      action: "sub.token.create",
+      target: `user:${user.id}`,
+      detail: `订阅 token 已签发（尾号 ${t.tail}）`,
+      ip: ipOf(c),
+    });
+    const baseHost = subBaseHost(c.req.header("host"));
+    return c.json({ token: row, subUrl: subUrlFor(baseHost, t.plain) }, 201);
+  });
+
+  // POST /api/subs/:id/rotate — revoke + reissue; returns the new plaintext URL
+  routes.post("/:id/rotate", (c) => {
+    const db = getDb();
+    const id = c.req.param("id");
+    const [row] = db.select().from(subTokens).where(eq(subTokens.id, id)).all();
+    if (!row) return c.json({ error: "token 不存在" }, 404);
+    const t = newToken();
+    const updated = db
+      .update(subTokens)
+      .set({
+        tokenHash: t.hash,
+        tokenTail: t.tail,
+        lastUserAgent: null,
+        lastAccessAt: null,
+        accessCount: 0,
+      })
+      .where(eq(subTokens.id, id))
+      .returning()
+      .all();
+    subTokenSecrets.set(id, t.plain);
+    recordAudit({
+      actor: actorFrom(c),
+      action: "sub.token.rotate",
+      target: `user:${row.userId}`,
+      detail: `订阅 token 已重置（新尾号 ${t.tail}，旧 token 立即失效）`,
+      ip: ipOf(c),
+    });
+    const baseHost = subBaseHost(c.req.header("host"));
+    return c.json({ token: updated, subUrl: subUrlFor(baseHost, t.plain) });
+  });
+
+  // DELETE /api/subs/:id — revoke
+  routes.delete("/:id", (c) => {
+    const db = getDb();
+    const id = c.req.param("id");
+    const [row] = db.select().from(subTokens).where(eq(subTokens.id, id)).all();
+    if (!row) return c.json({ error: "token 不存在" }, 404);
+    db.delete(subTokens).where(eq(subTokens.id, id)).run();
+    subTokenSecrets.delete(id);
+    recordAudit({
+      actor: actorFrom(c),
+      action: "sub.token.delete",
+      target: `user:${row.userId}`,
+      detail: "订阅 token 已吊销",
+      ip: ipOf(c),
+    });
+    return c.json({ ok: true });
+  });
+
+  // GET /api/subs/access-logs — recent access trail
+  routes.get("/access-logs", (c) => {
+    const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 100), 1), 500);
+    const rows = getDb()
+      .select({
+        id: subAccessLogs.id,
+        tokenId: subAccessLogs.tokenId,
+        outcome: subAccessLogs.outcome,
+        format: subAccessLogs.format,
+        ip: subAccessLogs.ip,
+        userAgent: subAccessLogs.userAgent,
+        createdAt: subAccessLogs.createdAt,
+        tokenTail: subTokens.tokenTail,
+        username: users.username,
+      })
+      .from(subAccessLogs)
+      .leftJoin(subTokens, eq(subAccessLogs.tokenId, subTokens.id))
+      .leftJoin(users, eq(subTokens.userId, users.id))
+      .orderBy(desc(subAccessLogs.id))
+      .limit(limit)
+      .all();
+    return c.json({ items: rows });
+  });
+
+  // GET /api/subs/:id/qr — PNG QR code of the subscription URL
+  routes.get("/:id/qr", async (c) => {
+    const db = getDb();
+    const id = c.req.param("id");
+    const [row] = db.select().from(subTokens).where(eq(subTokens.id, id)).all();
+    if (!row) return c.json({ error: "token 不存在" }, 404);
+    const secret = subTokenSecrets.get(id);
+    if (!secret) {
+      return c.json(
+        { error: "明文 token 仅在签发/重置时展示一次；如需二维码请重置 token" },
+        404,
+      );
+    }
+    const baseHost = subBaseHost(c.req.header("host"));
+    const url = subUrlFor(baseHost, secret);
+    const QRCode = (await import("qrcode")).default;
+    const png = await QRCode.toBuffer(url, {
+      type: "png",
+      width: 320,
+      margin: 1,
+      errorCorrectionLevel: "M",
+    });
+    return new Response(new Uint8Array(png), {
+      headers: { "content-type": "image/png", "cache-control": "no-store" },
+    });
+  });
+
+  return routes;
+}
+
+/**
+ * Transient in-memory plaintext cache (per process) so the QR endpoint can
+ * re-render the current subscription URL until the panel restarts. Tokens
+ * themselves remain hash-only on disk; after a restart the QR endpoint
+ * asks for a reset instead of leaking material.
+ */
+export const subTokenSecrets = new Map<string, string>();
+
+// ---------- public endpoint ------------------------------------------------------
+
+const ACCESS_LOG_MAX = 5000;
+
+function recordAccess(entry: {
+  tokenId: string | null;
+  outcome: "ok" | "invalid" | "disabled";
+  format: string;
+  ip: string | null;
+  userAgent: string | null;
+}) {
+  const db = getDb();
+  db.insert(subAccessLogs)
+    .values({
+      tokenId: entry.tokenId,
+      outcome: entry.outcome,
+      format: entry.format.slice(0, 20),
+      ip: entry.ip,
+      userAgent: entry.userAgent?.slice(0, 200) ?? null,
+    })
+    .run();
+  // cheap retention: keep the newest ACCESS_LOG_MAX rows
+  const count = db.select({ n: sql<number>`count(*)` }).from(subAccessLogs).get();
+  if (Number(count?.n ?? 0) > ACCESS_LOG_MAX) {
+    const cutoff = db
+      .select({ id: subAccessLogs.id })
+      .from(subAccessLogs)
+      .orderBy(desc(subAccessLogs.id))
+      .limit(1)
+      .offset(ACCESS_LOG_MAX)
+      .all()[0];
+    if (cutoff) db.delete(subAccessLogs).where(lte(subAccessLogs.id, cutoff.id)).run();
+  }
+}
+
+export function publicSubRoutes() {
+  const routes = new Hono();
+
+  routes.get("/sub/:token", (c) => {
+    const db = getDb();
+    const ip = ipOf(c);
+    const ua = c.req.header("user-agent") ?? null;
+    const token = c.req.param("token");
+
+    // Malformed / wrong-prefix tokens are rejected before any expensive
+    // work; the lookup below only ever hashes prefixed values.
+    if (!token.startsWith(SUB_PLAIN_PREFIX) || token.length < SUB_PLAIN_PREFIX.length + 8) {
+      recordAccess({ tokenId: null, outcome: "invalid", format: "?", ip, userAgent: ua });
+      return c.text("invalid subscription token", 404);
+    }
+    if (
+      !takeToken(`ip:${ip ?? "?"}`, RATE_CAPACITY, RATE_REFILL_PER_SEC) ||
+      !takeToken("global", GLOBAL_RATE_CAPACITY, GLOBAL_REFILL_PER_SEC)
+    ) {
+      return c.text("rate limited, retry later", 429);
+    }
+    sweepBuckets();
+
+    const formatRaw = c.req.query("target") ?? c.req.query("format") ?? "clash";
+    const [row] = db.select().from(subTokens).where(eq(subTokens.tokenHash, hashToken(token))).all();
+    if (!row) {
+      recordAccess({ tokenId: null, outcome: "invalid", format: formatRaw, ip, userAgent: ua });
+      return c.text("invalid subscription token", 404);
+    }
+    const [user] = db.select().from(users).where(eq(users.id, row.userId)).all();
+    if (!user) {
+      recordAccess({ tokenId: row.id, outcome: "invalid", format: formatRaw, ip, userAgent: ua });
+      return c.text("invalid subscription token", 404);
+    }
+
+    const payload = buildPayload(user);
+    const outcome: "ok" | "disabled" = payload.nodes.length ? "ok" : "disabled";
+    const { body, contentType } = renderSubscription(payload, parseFormat(formatRaw));
+
+    db.update(subTokens)
+      .set({
+        lastUserAgent: ua?.slice(0, 200) ?? null,
+        lastAccessAt: new Date().toISOString(),
+        accessCount: row.accessCount + 1,
+      })
+      .where(eq(subTokens.id, row.id))
+      .run();
+    recordAccess({ tokenId: row.id, outcome, format: formatRaw, ip, userAgent: ua });
+
+    return c.body(body, 200, {
+      "content-type": contentType,
+      "subscription-userinfo": subUserInfoHeader(payload.user),
+      "profile-update-interval": "12",
+      "cache-control": "no-store",
+    });
+  });
+
+  return routes;
+}
+
+function parseFormat(raw: string): "clash" | "singbox" | "v2ray" {
+  const v = raw.toLowerCase();
+  if (v === "singbox" || v === "sing-box") return "singbox";
+  if (v === "v2ray" || v === "base64") return "v2ray";
+  return "clash";
+}
+
+/** Clash-style subscription userinfo header (upload/download/total/expire). */
+export function subUserInfoHeader(user: {
+  usedBytes: number;
+  quotaBytes: number;
+  expiresAt: string | null;
+}): string {
+  const upload = Math.max(0, Math.floor(user.usedBytes / 2));
+  const download = Math.max(0, user.usedBytes - upload);
+  return `upload=${upload}&download=${download}&total=${user.quotaBytes}&expire=${
+    user.expiresAt ? Math.floor(new Date(user.expiresAt).getTime() / 1000) : 0
+  }`;
+}

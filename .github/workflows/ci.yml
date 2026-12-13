@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches-ignore:
+      - main
+  workflow_dispatch:
+
+# Typecheck + tests + frontend build on every PR and non-main push.
+# The main-branch image build lives in ci-main.yml.
+# This repo's apply/check pipeline shells out to a sing-box binary. It is
+# gitignored locally (see docs/local-singbox.md), so CI downloads the official
+# release and points TOTORO_SINGBOX_BIN at it — keeping the check tests real
+# rather than stubbed.
+env:
+  TOTORO_SINGBOX_BIN: /usr/local/bin/sing-box
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install sing-box (for apply/check pipeline tests)
+        run: |
+          set -e
+          curl -sL --retry 3 -o /tmp/sb.tar.gz \
+            "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-linux-amd64.tar.gz"
+          tar -xzf /tmp/sb.tar.gz -C /tmp
+          sudo install /tmp/sing-box-*/sing-box /usr/local/bin/sing-box
+          sing-box version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Tests
+        run: bun run test
+
+      - name: Build frontend
+        run: bun run build

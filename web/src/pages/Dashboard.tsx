@@ -1,0 +1,203 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, type AuditEntry, type DashboardLiveRow, type TrafficOverviewRow } from "../api";
+import { fmtBytes, fmtRate } from "./LiveConnections";
+
+type PlatformInfo = { node: string; bun: string | null; uptimeSec: number };
+
+const TUNNEL_LABEL: Record<string, { cls: string; text: string }> = {
+  connected: { cls: "badge-green", text: "监控中" },
+  connecting: { cls: "badge-amber", text: "隧道连接中" },
+  reconnecting: { cls: "badge-amber", text: "隧道重连中" },
+  error: { cls: "badge-red", text: "隧道错误" },
+};
+
+export default function DashboardPage() {
+  const [servers, setServers] = useState<{ id: string; name: string; type: string }[]>([]);
+  const [states, setStates] = useState<Record<string, { running: boolean; status: string | null }>>({});
+  const [live, setLive] = useState<DashboardLiveRow[]>([]);
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [traffic, setTraffic] = useState<TrafficOverviewRow[]>([]);
+  const [platform, setPlatform] = useState<PlatformInfo | null>(null);
+
+  const refreshLive = useCallback(async () => {
+    try {
+      const r = await api.dashboardLive();
+      setLive(r.servers);
+    } catch {
+      /* best-effort */
+    }
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const list = await api.servers();
+        setServers(list);
+        const next: Record<string, { running: boolean; status: string | null }> = {};
+        for (const s of list) {
+          try {
+            const st = await api.configState(s.id);
+            next[s.id] = { running: st.runtime?.running ?? false, status: st.status };
+          } catch {
+            next[s.id] = { running: false, status: null };
+          }
+        }
+        setStates(next);
+      } catch {
+        /* dashboard is best-effort */
+      }
+      try {
+        setAudit((await api.audit(8)) ?? []);
+      } catch {
+        /* ignore */
+      }
+      try {
+        setTraffic((await api.trafficOverview()).users);
+      } catch {
+        /* stats is best-effort */
+      }
+      try {
+        const res = await fetch("/api/platform-info");
+        if (res.ok) setPlatform(await res.json());
+      } catch {
+        /* ignore */
+      }
+    })();
+  }, []);
+
+  // live rates / devices refresh every 3s
+  useEffect(() => {
+    void refreshLive();
+    const t = setInterval(() => void refreshLive(), 3000);
+    return () => clearInterval(t);
+  }, [refreshLive]);
+
+  const sshCount = servers.filter((s) => s.type === "ssh").length;
+  const totalUp = live.reduce((acc, s) => acc + s.upBps, 0);
+  const totalDown = live.reduce((acc, s) => acc + s.downBps, 0);
+  const onlineDevices = live.reduce((acc, s) => acc + s.onlineDevices, 0);
+  const activeConns = live.reduce((acc, s) => acc + s.activeConns, 0);
+  const periodTraffic = traffic.reduce((acc, r) => acc + r.usedBytes, 0);
+  const exceededUsers = traffic.filter((r) => r.exceeded).length;
+  const disabledUsers = traffic.filter((r) => !r.enabled).length;
+
+  return (
+    <div className="space-y-4">
+      <h1 className="text-lg font-semibold">仪表盘</h1>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="card">
+          <div className="text-3xl font-semibold">{servers.length}</div>
+          <div className="mt-1 text-xs text-zinc-500">服务器（{sshCount} 台 SSH）</div>
+        </div>
+        <div className="card">
+          <div className="text-3xl font-semibold">
+            {Object.values(states).filter((s) => s.running).length}
+          </div>
+          <div className="mt-1 text-xs text-zinc-500">运行中的 sing-box</div>
+        </div>
+        <div className="card">
+          <div className="text-3xl font-semibold">{onlineDevices}</div>
+          <div className="mt-1 text-xs text-zinc-500">在线设备（3 分钟内有连接）</div>
+        </div>
+        <div className="card">
+          <div className="flex items-baseline gap-3">
+            <span className="text-xl font-semibold text-emerald-400">↑ {fmtRate(totalUp)}</span>
+            <span className="text-xl font-semibold text-sky-400">↓ {fmtRate(totalDown)}</span>
+          </div>
+          <div className="mt-1 text-xs text-zinc-500">实时速率 · {activeConns} 条活跃连接</div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+        <div className="card">
+          <div className="text-3xl font-semibold">{fmtBytes(periodTraffic)}</div>
+          <div className="mt-1 text-xs text-zinc-500">本期代理流量（配额周期内）</div>
+        </div>
+        <div className="card">
+          <div className={`text-3xl font-semibold ${exceededUsers ? "text-red-400" : ""}`}>{exceededUsers}</div>
+          <div className="mt-1 text-xs text-zinc-500">超限用户</div>
+        </div>
+        <div className="card">
+          <div className={`text-3xl font-semibold ${disabledUsers ? "text-amber-400" : ""}`}>{disabledUsers}</div>
+          <div className="mt-1 text-xs text-zinc-500">被禁用用户</div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-medium text-zinc-300">服务器实时概览</h2>
+          <a href="#/live-connections" className="text-xs text-indigo-400 hover:underline">
+            实时连接 →
+          </a>
+        </div>
+        {live.length === 0 ? (
+          <div className="text-sm text-zinc-500">暂无服务器。</div>
+        ) : (
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {live.map((s) => {
+              const badge = s.tunnelStatus ? TUNNEL_LABEL[s.tunnelStatus] : null;
+              return (
+                <div key={s.serverId} className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-medium">{s.name}</span>
+                    {s.type === "ssh" ? (
+                      badge ? (
+                        <span className={badge.cls}>{badge.text}</span>
+                      ) : (
+                        <span className="badge-gray">未监控</span>
+                      )
+                    ) : (
+                      <span className="badge-gray">本地</span>
+                    )}
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-3 font-mono text-sm">
+                    <span className="text-emerald-400">↑ {fmtRate(s.upBps)}</span>
+                    <span className="text-sky-400">↓ {fmtRate(s.downBps)}</span>
+                  </div>
+                  <div className="mt-1 text-xs text-zinc-500">
+                    活跃连接 {s.activeConns} · 在线设备 {s.onlineDevices}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="card">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-sm font-medium text-zinc-300">最近动态</h2>
+            <a href="#/audit" className="text-xs text-indigo-400 hover:underline">全部审计 →</a>
+          </div>
+          {audit.length === 0 ? (
+            <div className="text-sm text-zinc-500">暂无记录。</div>
+          ) : (
+            <ul className="space-y-2">
+              {audit.map((a) => (
+                <li key={a.id} className="flex items-baseline justify-between gap-3 text-xs">
+                  <span className="truncate">
+                    <span className="font-mono text-zinc-400">{a.action}</span>
+                    {a.panelUsername ? <span className="text-zinc-600"> · {a.panelUsername}</span> : null}
+                  </span>
+                  <span className="shrink-0 text-zinc-600">
+                    {new Date(a.createdAt).toLocaleString("zh-CN", { hour12: false })}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="card">
+          <h2 className="mb-2 text-sm font-medium text-zinc-300">面板信息</h2>
+          <dl className="space-y-1 text-xs text-zinc-500">
+            <div className="flex justify-between"><dt>运行时</dt><dd className="font-mono">{platform ? `${platform.node} · Bun ${platform.bun ?? "?"}` : "-"}</dd></div>
+            <div className="flex justify-between"><dt>进程运行时长</dt><dd className="font-mono">{platform ? `${Math.floor(platform.uptimeSec / 60)} 分 ${platform.uptimeSec % 60} 秒` : "-"}</dd></div>
+            <div className="flex justify-between"><dt>架构</dt><dd>内网面板 · SSH 远程运维</dd></div>
+            <div className="flex justify-between"><dt>代理核心</dt><dd>sing-box</dd></div>
+          </dl>
+        </div>
+      </div>
+    </div>
+  );
+}

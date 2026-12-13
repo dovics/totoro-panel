@@ -1,0 +1,32 @@
+name: totoro-panel
+
+services:
+  panel:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: totoro-panel:latest
+    container_name: totoro-panel
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:5800:5800"
+    environment:
+      TOTORO_DATA_DIR: /app/data
+      TOTORO_PORT: 5800
+      # REQUIRED: master key for encrypting secrets at rest (AES-256-GCM).
+      # Generate once with: openssl rand -base64 32
+      # Prefer an env_file or `docker compose run` secrets over inline values.
+      TOTORO_MASTER_KEY: ${TOTORO_MASTER_KEY:?set TOTORO_MASTER_KEY in deploy/.env or your shell}
+      # Optional: pre-set the first admin password (headless deploys).
+      # TOTORO_ADMIN_PASSWORD: change-me-123
+      # Optional tuning:
+      # TOTORO_BACKUP_INTERVAL_MS: 21600000   # SQLite snapshot every 6h
+      # TOTORO_BACKUP_KEEP: 14                # snapshots retained in /app/data/backups
+    volumes:
+      - panel-data:/app/data
+      # Managing SSH servers by host alias requires ~/.ssh/config + keys:
+      # - ${HOME}/.ssh:/root/.ssh:ro
+
+volumes:
+  panel-data:

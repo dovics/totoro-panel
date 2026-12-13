@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1
+# Build stage: install deps, typecheck-free build of web + panel
+FROM oven/bun:1 AS build
+WORKDIR /app
+
+COPY web/package.json web/bun.lock* web/
+COPY panel/package.json panel/
+COPY package.json bun.lock* ./
+
+# Install workspace deps from the repo root
+RUN bun install --frozen-lockfile || bun install
+
+COPY web/ web/
+RUN bun run --cwd web build
+
+COPY panel/ panel/
+
+# Runtime stage
+FROM oven/bun:1-slim
+WORKDIR /app
+ENV NODE_ENV=production \
+    TOTORO_PORT=5800 \
+    TOTORO_DATA_DIR=/app/data \
+    TOTORO_WEB_DIST=/app/web-dist
+
+# ssh2 needs openssh tools at runtime for agent/proxy hops; keep ca certs
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /app/panel /app/panel
+COPY --from=build /app/web/dist /app/web-dist
+COPY package.json /app/package.json
+
+EXPOSE 5800
+VOLUME ["/app/data"]
+
+CMD ["bun", "run", "/app/panel/src/server.ts"]

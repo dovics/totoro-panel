@@ -1,0 +1,103 @@
+name: Build main image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Build the deployable panel image on every push to main.
+# - Always: typecheck + tests + docker build (build validation)
+# - On main registry pushes (default): also push the image to GHCR
+#   ghcr.io/<owner>/<repo>:latest + sha tag
+#
+# No secrets configuration needed: GITHUB_TOKEN grants GHCR write access
+# when the workflow has `packages: write` permission.
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+  TOTORO_SINGBOX_BIN: /usr/local/bin/sing-box
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install sing-box (for apply/check pipeline tests)
+        run: |
+          set -e
+          curl -sL --retry 3 -o /tmp/sb.tar.gz \
+            "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-linux-amd64.tar.gz"
+          tar -xzf /tmp/sb.tar.gz -C /tmp
+          sudo install /tmp/sing-box-*/sing-box /usr/local/bin/sing-box
+          sing-box version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Tests
+        run: bun run test
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,format=long,prefix=
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test (image starts and serves)
+        run: |
+          set -e
+          IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}"
+          docker run -d --name smoke \
+            -e TOTORO_MASTER_KEY=$(openssl rand -hex 32) \
+            -p 5800:5800 \
+            "$IMAGE"
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5800/ || true)
+            if [ "$code" = "200" ]; then
+              echo "panel is up (HTTP $code)"
+              docker rm -f smoke
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "panel failed to start, dumping logs"
+          docker logs smoke || true
+          docker rm -f smoke
+          exit 1

@@ -1,0 +1,23 @@
+name: totoro-panel
+
+services:
+  panel:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: totoro-panel
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5800:5800"
+    env_file:
+      - ../.env
+    environment:
+      TOTORO_DATA_DIR: /app/data
+      TOTORO_PORT: 5800
+    volumes:
+      - panel-data:/app/data
+      # Optional: mount ssh keys/config for SSH server management
+      # - /root/.ssh:/root/.ssh:ro
+
+volumes:
+  panel-data:
