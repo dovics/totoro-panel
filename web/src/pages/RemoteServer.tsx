@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type RemoteOutput, type RemoteStatus, type Server, type ServerMetricsReply, type TunnelState } from "../api";
 import { fmtBytes, fmtRate } from "./LiveConnections";
 import { TunnelBadge } from "./Server";
+import { ImportCard } from "../components/ImportCard";
 
 /**
  * Remote server management (M2b-1): install sing-box, deploy the rendered
@@ -310,6 +311,8 @@ export default function RemoteServerPage({ server }: { server: Server }) {
       )}
 
       <MetricsCard serverId={server.id} />
+
+      <ImportCard serverId={server.id} onImported={refresh} />
 
       {outputs && (
         <div className="card">

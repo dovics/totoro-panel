@@ -82,6 +82,58 @@ export type RemoteStatus = {
   };
 };
 
+// ---- remote config import (HYPE-97) -------------------------------------------
+
+export type ImportPlanUser = {
+  remoteName: string | null;
+  username: string;
+  uuid?: string;
+  password?: string;
+  warnings: string[];
+  possiblePanelUser: boolean;
+  level: "ok" | "warn" | "unsupported";
+};
+
+export type ImportPlanInbound = {
+  index: number;
+  type: "vless" | "hysteria2";
+  tag: string;
+  originalTag: string;
+  listen: string;
+  listenPort: number;
+  enabled: boolean;
+  config: Record<string, unknown>;
+  users: ImportPlanUser[];
+  warnings: string[];
+  level: "ok" | "warn" | "unsupported";
+};
+
+export type ImportPlan = {
+  managed: { managed: boolean; reason: string };
+  inbounds: ImportPlanInbound[];
+  orphanUsers: ImportPlanUser[];
+  unmapped: { kind: string; name: string; reason: string }[];
+  notes: string[];
+};
+
+export type ImportPreviewReply = {
+  ok: boolean;
+  previewId: string;
+  plan: ImportPlan;
+  expiresAt: number;
+  existingTags?: string[];
+};
+
+export type ImportApplyReply = {
+  ok: boolean;
+  serverId: string;
+  importedInboundIds: string[];
+  importedUsernames: string[];
+  skippedUsers: string[];
+  steps: { step: string; ok: boolean; detail: string }[];
+  error?: string;
+};
+
 // ---- live monitoring (M3-1) --------------------------------------------------
 
 export type TunnelState = {
@@ -490,6 +542,27 @@ export const api = {
     req<{ ok: boolean; json: unknown }>("GET", `/api/servers/${id}/remote-config`),
   remoteBackups: (id: string) =>
     req<{ file: string; mtime: string }[]>("GET", `/api/servers/${id}/remote-backups`),
+
+  // remote config import (HYPE-97)
+  importPreview: (id: string) =>
+    req<ImportPreviewReply>("POST", `/api/servers/${id}/import/preview`),
+  importPreviewGet: (id: string, previewId: string) =>
+    req<ImportPreviewReply>("GET", `/api/servers/${id}/import/preview/${encodeURIComponent(previewId)}`),
+  importConfirm: (
+    id: string,
+    body: {
+      previewId: string;
+      importInboundIndexes: number[];
+      skipUsernames?: string[];
+      tagRenames?: Record<string, string>;
+      usernameRenames?: Record<string, string>;
+    },
+  ) => req<ImportApplyReply>("POST", `/api/servers/${id}/import/confirm`, body),
+  importDeploy: (id: string) =>
+    req<{ ok: boolean; stage?: string; error?: string; warnings?: string[]; revision?: number | null }>(
+      "POST",
+      `/api/servers/${id}/import/deploy`,
+    ),
 
   // audit — GET /api/audit returns a paginated page ({items,total,page,limit});
   // unwrap to the entry array for the simple "latest N" consumers
