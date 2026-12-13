@@ -1,0 +1,9 @@
+{
+  "name": "@totoro/scripts",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@totoro/panel": "workspace:*",
+    "drizzle-orm": "^0.45.3"
+  }
+}

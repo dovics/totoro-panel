@@ -3,7 +3,8 @@
   "private": true,
   "workspaces": [
     "panel",
-    "web"
+    "web",
+    "scripts"
   ],
   "scripts": {
     "dev": "concurrently -k -n panel,web -c yellow,cyan \"bun run --cwd panel dev\" \"bun run --cwd web dev\"",
