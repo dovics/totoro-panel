@@ -242,21 +242,44 @@ export function sessionRoutes() {
     const db = getDb();
     // replace the bootstrap default admin, keep any extra admins
     db.delete(panelUsers).where(eq(panelUsers.username, "admin")).run();
-    db.insert(panelUsers)
+    const [created] = db
+      .insert(panelUsers)
       .values({ id: newId(), username, passwordHash: hashPassword(password) })
-      .run();
+      .returning({ id: panelUsers.id })
+      .all();
     db.insert(settings)
       .values({ key: "setup_done", value: "true", updatedAt: new Date().toISOString() })
       .onConflictDoUpdate({ target: settings.key, set: { value: "true", updatedAt: new Date().toISOString() } })
       .run();
+    const ip =
+      c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ||
+      c.req.header("x-real-ip") ||
+      "local";
     recordAudit({
-      actor: { id: "setup", username },
+      actor: { id: created.id, username },
       action: "auth.setup",
       target: "auth:setup",
       detail: `admin account created: ${username}`,
-      ip: "local",
+      ip,
     });
-    return c.json({ ok: true });
+    // sign in immediately: hand back a session cookie so the SPA can enter
+    // the panel without a second manual login (matches POST /login behavior)
+    const token = randomBytes(32).toString("hex");
+    const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+    pruneSessions();
+    db.insert(sessions).values({
+      token: hashToken(token),
+      panelUserId: created.id,
+      expiresAt,
+      ip,
+    } as never).run();
+    setCookie(c, COOKIE_NAME, token, {
+      httpOnly: true,
+      sameSite: "Strict",
+      path: "/",
+      maxAge: SESSION_TTL_MS / 1000,
+    });
+    return c.json({ ok: true, username });
   });
 
   /** POST /password — change own password (requires auth). */
