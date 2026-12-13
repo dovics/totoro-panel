@@ -297,8 +297,8 @@ const importPayload = z.object({
 export function backupRoutes() {
   const routes = new Hono();
 
-  // GET /api/backup/export — full JSON backup (REAL secrets, audited)
-  routes.get("/backup/export", (c) => {
+  // GET /api/safety/backup/export — full JSON backup (REAL secrets, audited)
+  routes.get("/safety/backup/export", (c) => {
     const db = getDb();
     const serverRows = db.select().from(servers).orderBy(servers.createdAt).all();
     const inboundRows = db.select().from(inbounds).orderBy(inbounds.createdAt).all();
@@ -381,9 +381,9 @@ export function backupRoutes() {
     return c.json(payload);
   });
 
-  // POST /api/backup/import — merge-or-replace restore (validated), audited.
+  // POST /api/safety/backup/import — merge-or-replace restore (validated), audited.
   // Applying the imported state still goes through the explicit apply pipeline.
-  routes.post("/backup/import", zValidator("json", importPayload), async (c) => {
+  routes.post("/safety/backup/import", zValidator("json", importPayload), async (c) => {
     const body = c.req.valid("json");
     const db = getDb();
     const actor = actorFrom(c);

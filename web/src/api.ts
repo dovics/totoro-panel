@@ -444,11 +444,11 @@ export const api = {
 
   // backup export / import
   exportBackup: () =>
-    req<Record<string, unknown>>("GET", "/api/backup/export"),
+    req<Record<string, unknown>>("GET", "/api/safety/backup/export"),
   importBackup: (payload: unknown) =>
     req<{ ok: boolean; mode: string; revision: number | null; applied: boolean }>(
       "POST",
-      "/api/backup/import",
+      "/api/safety/backup/import",
       payload,
     ),
 

@@ -215,7 +215,7 @@ describe("backup export / import", () => {
     await api("POST", "/api/users", { username: "bkpuser", inboundIds: [inbound.id] });
 
     // export
-    const exp = await api("GET", "/api/backup/export");
+    const exp = await api("GET", "/api/safety/backup/export");
     expect(exp.status).toBe(200);
     const backup = (await exp.json()) as {
       version: number;
@@ -240,7 +240,7 @@ describe("backup export / import", () => {
     db.delete(inbounds).run();
     db.delete(servers).run();
 
-    const imp = await api("POST", "/api/backup/import", { ...backup, mode: "replace" });
+    const imp = await api("POST", "/api/safety/backup/import", { ...backup, mode: "replace" });
     expect(imp.status).toBe(200);
     const impBody = (await imp.json()) as { ok: boolean; mode: string };
     expect(impBody.ok).toBe(true);
