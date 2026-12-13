@@ -4,7 +4,7 @@ import { eq, inArray, desc, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { zValidator } from "@hono/zod-validator";
 import { getDb } from "../db";
-import { users, userInbound, inbounds, servers, subTokens, subAccessLogs } from "../db/schema";
+import { users, userInbound, inbounds, servers, subTokens, subAccessLogs, subProfiles } from "../db/schema";
 import { newId } from "../lib/auth";
 import { actorFrom, recordAudit } from "../lib/audit";
 import { ipOf } from "./route-helpers";
@@ -12,6 +12,7 @@ import { decrypt } from "../lib/crypto";
 import { isExpired } from "../singbox/render";
 import { quotaUsage } from "../lib/quota";
 import { renderSubscription, subBaseHost, type SubPayload, type SubNodeInput } from "../sub/formats";
+import { resolveProfile, type ResolvedProfile } from "../sub/profile";
 
 /**
  * Subscription management + public subscription endpoint (stage 8, HYPE-89).
@@ -98,6 +99,22 @@ export function buildPayload(
   };
 }
 
+/**
+ * Resolve the route profile for one subscription render: token binding
+ * first, then the panel default profile, finally the built-in template.
+ */
+export function profileForToken(token: { profileId: string | null }): ResolvedProfile {
+  const db = getDb();
+  if (token.profileId) {
+    const [bound] = db.select().from(subProfiles).where(eq(subProfiles.id, token.profileId)).all();
+    if (bound) return resolveProfile(bound);
+    // bound profile was deleted — fall back to default (documented behavior)
+  }
+  const [def] = db.select().from(subProfiles).where(eq(subProfiles.isDefault, true)).all();
+  if (def) return resolveProfile(def);
+  return resolveProfile(null);
+}
+
 // ---------- rate limiting (token bucket) ---------------------------------------
 
 type Bucket = { tokens: number; last: number };
@@ -134,7 +151,8 @@ function sweepBuckets() {
 
 // ---------- panel-side routes ----------------------------------------------------
 
-const subCreate = z.object({ userId: z.string().min(1) });
+const subCreate = z.object({ userId: z.string().min(1), profileId: z.string().min(1).nullable().optional() });
+const subUpdate = z.object({ profileId: z.string().min(1).nullable() });
 
 export function subRoutes() {
   const routes = new Hono();
@@ -151,6 +169,7 @@ export function subRoutes() {
         lastUserAgent: subTokens.lastUserAgent,
         lastAccessAt: subTokens.lastAccessAt,
         accessCount: subTokens.accessCount,
+        profileId: subTokens.profileId,
         createdAt: subTokens.createdAt,
         username: users.username,
         userEnabled: users.enabled,
@@ -182,7 +201,7 @@ export function subRoutes() {
     const t = newToken();
     const inserted = db
       .insert(subTokens)
-      .values({ id: newId(), userId: user.id, tokenHash: t.hash, tokenTail: t.tail })
+      .values({ id: newId(), userId: user.id, tokenHash: t.hash, tokenTail: t.tail, profileId: body.profileId ?? null })
       .returning()
       .all();
     const row = inserted[0];
@@ -227,6 +246,28 @@ export function subRoutes() {
     });
     const baseHost = subBaseHost(c.req.header("host"));
     return c.json({ token: updated, subUrl: subUrlFor(baseHost, t.plain) });
+  });
+
+  // PATCH /api/subs/:id — bind or unbind a route profile
+  routes.patch("/:id", zValidator("json", subUpdate), (c) => {
+    const db = getDb();
+    const id = c.req.param("id");
+    const body = c.req.valid("json");
+    const [row] = db.select().from(subTokens).where(eq(subTokens.id, id)).all();
+    if (!row) return c.json({ error: "token 不存在" }, 404);
+    if (body.profileId) {
+      const [profile] = db.select().from(subProfiles).where(eq(subProfiles.id, body.profileId)).all();
+      if (!profile) return c.json({ error: "分流档案不存在" }, 404);
+    }
+    db.update(subTokens).set({ profileId: body.profileId }).where(eq(subTokens.id, id)).run();
+    recordAudit({
+      actor: actorFrom(c),
+      action: "sub.token.profile.set",
+      target: `sub-token:${id}`,
+      detail: body.profileId ? `订阅已绑定分流档案 ${body.profileId}` : "订阅已解除分流档案绑定（回退默认）",
+      ip: ipOf(c),
+    });
+    return c.json({ ok: true, profileId: body.profileId });
   });
 
   // DELETE /api/subs/:id — revoke
@@ -381,7 +422,8 @@ export function publicSubRoutes() {
 
     const payload = buildPayload(user);
     const outcome: "ok" | "disabled" = payload.nodes.length ? "ok" : "disabled";
-    const { body, contentType } = renderSubscription(payload, parseFormat(formatRaw));
+    const profile = profileForToken(row);
+    const { body, contentType } = renderSubscription(payload, parseFormat(formatRaw), { profile });
 
     db.update(subTokens)
       .set({

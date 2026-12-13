@@ -1,5 +1,5 @@
 import { getDb } from "../src/db";
-import { panelUsers, sessions, settings, servers, auditLogs, inbounds, users, userInbound, configState, configRevisions, serverLogs, subTokens, subAccessLogs } from "../src/db/schema";
+import { panelUsers, sessions, settings, servers, auditLogs, inbounds, users, userInbound, configState, configRevisions, serverLogs, subTokens, subAccessLogs, subProfiles } from "../src/db/schema";
 
 /**
  * Wipe all rows and re-run bootstrap. Test files share one SQLite database
@@ -18,6 +18,20 @@ export function resetDb() {
   db.delete(serverLogs).run();
   db.delete(subAccessLogs).run();
   db.delete(subTokens).run();
+  db.delete(subProfiles).run();
+  // recreate the built-in default profile — ensureDefaultSubProfile only
+  // runs once per process at first getDb(), but tests wipe everything
+  getDb().insert(subProfiles).values({
+    id: "profile-default",
+    name: "默认（国内直连）",
+    isDefault: true,
+    builtin: true,
+    routeRules: [
+      { match: "geosite", value: "cn", outbound: "direct" },
+    ],
+    finalOutbound: "PROXY",
+    options: { geositeCnDirect: true, blockAds: false, clashApi: true },
+  }).run();
   db.delete(servers).run();
   db.delete(panelUsers).run();
   db.delete(settings).run();

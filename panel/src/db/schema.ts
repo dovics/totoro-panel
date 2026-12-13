@@ -298,6 +298,8 @@ export const subTokens = sqliteTable(
     lastUserAgent: text("last_user_agent"),
     lastAccessAt: text("last_access_at"),
     accessCount: integer("access_count").notNull().default(0),
+    /** Optional route profile override (sub_profiles.id); NULL = default. */
+    profileId: text("profile_id"),
     createdAt: text("created_at")
       .notNull()
       .$defaultFn(() => new Date().toISOString()),
@@ -323,6 +325,36 @@ export const subAccessLogs = sqliteTable(
   },
   (t) => [index("idx_sub_access_created").on(t.createdAt)],
 );
+
+/**
+ * Subscription route profiles (HYPE-95). A profile is an ordered list of
+ * routing rules plus a final outbound that the subscription renderers turn
+ * into sing-box route.rules / Clash rules. Exactly one row is the global
+ * default (is_default=1); tokens without an explicit profile_id render
+ * from the default profile, so existing subscriptions keep their behavior.
+ */
+export const subProfiles = sqliteTable("sub_profiles", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  /** Exactly one profile must be the default; enforced in routes. */
+  isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
+  /** JSON array of ordered SubRouteRule (validated by zod before insert). */
+  routeRules: text("route_rules", { mode: "json" }).notNull(),
+  /** Outbound for unmatched traffic: 'PROXY' | 'direct' | 'block'. */
+  finalOutbound: text("final_outbound").notNull().default("PROXY"),
+  /** JSON options: { geositeCnDirect, blockAds, clashApi }. */
+  options: text("options", { mode: "json" }).notNull(),
+  /** True for the built-in default profile that mirrors the old template. */
+  builtin: integer("builtin", { mode: "boolean" }).notNull().default(false),
+  createdAt: text("created_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+  updatedAt: text("updated_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+});
+
+export type SubProfile = typeof subProfiles.$inferSelect;
 
 export type Server = typeof servers.$inferSelect;
 
@@ -379,3 +411,4 @@ export type ConfigState = typeof configState.$inferSelect;
 export type ConfigRevision = typeof configRevisions.$inferSelect;
 export type PanelUser = typeof panelUsers.$inferSelect;
 export type AuditLog = typeof auditLogs.$inferSelect;
+export type SubToken = typeof subTokens.$inferSelect;

@@ -27,6 +27,7 @@ import { connectionRoutes } from "./routes/connections";
 import { statsRoutes } from "./routes/stats";
 import { logRoutes, serverLogRoutes } from "./routes/logs";
 import { subRoutes, publicSubRoutes } from "./routes/subs";
+import { subProfileRoutes } from "./routes/sub-profiles";
 import { startQuotaEngine } from "./lib/quota-engine";
 import { addLogClient, removeLogClient, logClientCount, replayLog, clearLogHub } from "./lib/loghub";
 import { startLogCollectorSweep } from "./lib/logsupervisor";
@@ -96,6 +97,7 @@ app.route("/api", statsRoutes());
 app.route("/api", logRoutes());
 app.route("/api", serverLogRoutes());
 app.route("/api/subs", subRoutes());
+app.route("/api/sub-profiles", subProfileRoutes());
 
 // quota enforcement sweep (stage 6): periodic + after each stats tick
 startQuotaEngine();

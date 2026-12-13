@@ -187,9 +187,22 @@ CREATE TABLE IF NOT EXISTS sub_tokens (
   last_user_agent TEXT,
   last_access_at TEXT,
   access_count INTEGER NOT NULL DEFAULT 0,
+  profile_id TEXT,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sub_tokens_user ON sub_tokens(user_id);
+
+CREATE TABLE IF NOT EXISTS sub_profiles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  route_rules TEXT NOT NULL,
+  final_outbound TEXT NOT NULL DEFAULT 'PROXY',
+  options TEXT NOT NULL,
+  builtin INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS sub_access_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

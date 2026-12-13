@@ -1,4 +1,13 @@
 import type { Inbound } from "../db/schema";
+import {
+  type ResolvedProfile,
+  type SubRouteRule,
+  effectiveRulesForProfile,
+  clashMatchOf,
+  singboxMatchOf,
+  DEFAULT_ROUTE_RULES,
+  resolveProfile,
+} from "./profile";
 
 /**
  * Subscription output formats (stage 8, HYPE-89).
@@ -56,6 +65,15 @@ export type UserInfo = {
 export type SubPayload = {
   nodes: SubNodeInput[];
   user: UserInfo;
+};
+
+/**
+ * Route profile attached to a render call. `undefined` (legacy callers,
+ * unit tests) falls back to the built-in default template that mirrors
+ * the original hard-coded rules.
+ */
+export type SubRouteOptions = {
+  profile?: ResolvedProfile | null;
 };
 
 /**
@@ -230,7 +248,7 @@ function clashProxyYaml(proxy: Record<string, unknown>): string[] {
   return lines;
 }
 
-export function renderClash(payload: SubPayload): { body: string; contentType: string } {
+export function renderClash(payload: SubPayload, opts?: SubRouteOptions): { body: string; contentType: string } {
   const proxies = payload.nodes
     .map((n) => clashProxyBlock(n))
     .filter((p): p is Record<string, unknown> => !!p);
@@ -275,12 +293,22 @@ export function renderClash(payload: SubPayload): { body: string; contentType: s
   }
 
   lines.push("rules:");
-  for (const rule of [
-    "GEOIP,LAN,DIRECT",
-    "GEOIP,CN,DIRECT",
-    "MATCH,PROXY",
-  ])
-    lines.push(`  - ${rule}`);
+  const plan = routePlan(opts);
+  const hasBlock = plan.rules.some((r) => r.outbound === "block");
+  if (hasBlock) lines.push("  - RULE-SET,reject,REJECT");
+  const seen = new Set<string>();
+  for (const rule of plan.rules) {
+    const s = clashRuleString(rule);
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    lines.push(`  - ${s}`);
+  }
+  // built-in fallbacks, always first-class direct rules
+  lines.push("  - GEOIP,LAN,DIRECT");
+  if (!plan.rules.some((r) => r.match === "geoip" && r.value === "cn")) {
+    lines.push("  - GEOIP,CN,DIRECT");
+  }
+  lines.push(`  - MATCH,${plan.final === "block" ? "REJECT" : plan.final === "direct" ? "DIRECT" : plan.final}`);
 
   return { body: lines.join("\n") + "\n", contentType: "text/yaml; charset=utf-8" };
 }
@@ -331,7 +359,7 @@ export function singboxOutboundBlock(node: SubNodeInput): Record<string, unknown
   return null;
 }
 
-export function renderSingbox(payload: SubPayload): { body: string; contentType: string } {
+export function renderSingbox(payload: SubPayload, opts?: SubRouteOptions): { body: string; contentType: string; warnings: string[] } {
   const outbounds: unknown[] = [];
   const tags: string[] = [];
   for (const node of payload.nodes) {
@@ -341,6 +369,9 @@ export function renderSingbox(payload: SubPayload): { body: string; contentType:
       tags.push(String((outbound as { tag?: string }).tag));
     }
   }
+  const plan = routePlan(opts);
+  const hasBlock = plan.rules.some((r) => r.outbound === "block");
+  const blockOutbound = hasBlock ? [{ type: "block", tag: "block" }] : [];
   const config = {
     log: { level: "info", timestamp: true },
     dns: {
@@ -353,12 +384,13 @@ export function renderSingbox(payload: SubPayload): { body: string; contentType:
       { type: "selector", tag: "PROXY", outbounds: ["自动选择", ...tags, "direct"], default: "自动选择" },
       { type: "urltest", tag: "自动选择", outbounds: tags, url: "https://www.gstatic.com/generate_204", interval: "5m0s" },
       ...outbounds,
+      ...blockOutbound,
       { type: "direct", tag: "direct" },
     ],
     route: {
       rules: [
         { ip_is_private: true, outbound: "direct" },
-        { rule_set: ["geosite-cn"], outbound: "direct" },
+        ...plan.rules.map(singboxRuleOut).filter((r): r is Record<string, unknown> => !!r),
       ],
       rule_set: [
         {
@@ -369,7 +401,7 @@ export function renderSingbox(payload: SubPayload): { body: string; contentType:
           download_detour: "PROXY",
         },
       ],
-      final: "PROXY",
+      final: plan.final,
       auto_detect_interface: true,
     },
     experimental: {
@@ -386,9 +418,49 @@ export function renderSingbox(payload: SubPayload): { body: string; contentType:
         2,
       ) + "\n",
       contentType: "application/json; charset=utf-8",
+      warnings: plan.warnings,
     };
   }
-  return { body: JSON.stringify(config, null, 2) + "\n", contentType: "application/json; charset=utf-8" };
+  return { body: JSON.stringify(config, null, 2) + "\n", contentType: "application/json; charset=utf-8", warnings: plan.warnings };
+}
+
+// ---------- route rules -----------------------------------------------------
+function routePlan(opts?: SubRouteOptions): {
+  rules: SubRouteRule[];
+  final: string;
+  warnings: string[];
+} {
+  const profile = resolveProfile(
+    opts?.profile
+      ? {
+          id: opts.profile.id,
+          name: opts.profile.name,
+          routeRules: opts.profile.rules,
+          finalOutbound: opts.profile.finalOutbound,
+          options: opts.profile.options,
+        }
+      : null,
+  );
+  // a pre-resolved profile carries parse warnings from the first pass —
+  // re-resolution only sees the cleaned rules, so merge them back
+  const warnings = [...(opts?.profile?.warnings ?? []), ...profile.warnings];
+  const effective = effectiveRulesForProfile(profile);
+  return { rules: effective.rules, final: effective.final, warnings };
+}
+
+/** Map an abstract rule to a sing-box route rule object; null = skip. */
+function singboxRuleOut(rule: SubRouteRule): Record<string, unknown> | null {
+  const match = singboxMatchOf(rule.match);
+  if (!match) return null;
+  if (match === "rule_set") return { rule_set: [rule.value], outbound: rule.outbound };
+  return { [match]: rule.match === "ip_cidr" ? [rule.value] : rule.value, outbound: rule.outbound };
+}
+
+/** Map an abstract rule to a Clash Meta rule string; null = skip. */
+function clashRuleString(rule: SubRouteRule): string | null {
+  const head = clashMatchOf(rule.match);
+  if (!head) return null;
+  return `${head},${rule.value},${rule.outbound === "PROXY" ? "PROXY" : rule.outbound.toUpperCase()}`;
 }
 
 // ---------- dispatcher -----------------------------------------------------------
@@ -396,8 +468,9 @@ export function renderSingbox(payload: SubPayload): { body: string; contentType:
 export function renderSubscription(
   payload: SubPayload,
   format: SubFormat,
+  opts?: SubRouteOptions,
 ): { body: string; contentType: string } {
-  if (format === "singbox") return renderSingbox(payload);
+  if (format === "singbox") return renderSingbox(payload, opts);
   if (format === "v2ray") return renderV2ray(payload);
-  return renderClash(payload);
+  return renderClash(payload, opts);
 }
