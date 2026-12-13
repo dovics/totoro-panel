@@ -59,7 +59,9 @@ export async function fetchRemoteConfig(server: RemoteServerRow): Promise<Fetche
       if (r.code === 0 && r.stdout.includes("-----BEGIN")) {
         fetchedFiles[p] = r.stdout;
       } else {
-        fetchErrors[p] = r.stderr.trim().slice(-120) || "文件不存在或内容不是 PEM";
+        fetchErrors[p] =
+          r.stderr.trim().slice(-120) ||
+          (r.code === 0 ? "文件内容不是 PEM 格式" : `cat 退出码 ${r.code}，文件不存在或不可读`);
       }
     }
     // Second pass: rebuild with the fetched material.
