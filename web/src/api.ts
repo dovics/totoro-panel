@@ -376,6 +376,35 @@ export const api = {
   deleteServer: (id: string) => req<{ ok: boolean }>("DELETE", `/api/servers-config/${id}`),
   sshTest: (id: string) =>
     req<{ ok: boolean; message?: string }>("POST", `/api/servers-config/${id}/ssh-test`),
+  bootstrapState: (id: string) =>
+    req<{
+      serverId: string;
+      hasInbounds: boolean;
+      hasUsers: boolean;
+      bootstrapped: boolean;
+      protocols: { vless: boolean; hysteria2: boolean };
+    }>("GET", `/api/servers-config/${id}/bootstrap-state`),
+  bootstrap: (
+    id: string,
+    body: {
+      protocols?: ("vless" | "hysteria2")[];
+      vlessPort?: number;
+      hy2Port?: number;
+      adminUsername?: string;
+      deployAfter?: boolean;
+    },
+  ) =>
+    req<{
+      ok: boolean;
+      alreadyBootstrapped: boolean;
+      serverId: string;
+      steps: { step: string; ok: boolean; detail: string }[];
+      inboundIds: string[];
+      userId: string | null;
+      username: string | null;
+      revision?: number;
+      error?: string;
+    }>("POST", `/api/servers-config/${id}/bootstrap`, body),
   configState: (id: string) => req<ConfigState>("GET", `/api/servers/${id}/config-state`),
   apply: (id: string) =>
     req<{ ok: boolean; warnings: string[] }>("POST", `/api/servers/${id}/apply`),
