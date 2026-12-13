@@ -6,6 +6,7 @@ import DashboardPage from "./pages/Dashboard";
 import ServersPage from "./pages/Servers";
 import NodesPage from "./pages/Nodes";
 import UsersPage from "./pages/Users";
+import SubsPage from "./pages/Subs";
 import AuditPageView from "./pages/Audit";
 import RevisionsPage from "./pages/Revisions";
 import BackupPage from "./pages/Backup";
@@ -24,6 +25,7 @@ type Route =
   | "traffic"
   | "nodes"
   | "users"
+  | "subs"
   | "revisions"
   | "audit"
   | "backup"
@@ -38,6 +40,7 @@ const NAV: { key: Route; label: string; icon: string; phase?: string }[] = [
   { key: "traffic", label: "流量统计", icon: "📊" },
   { key: "nodes", label: "节点", icon: "🔗" },
   { key: "users", label: "用户", icon: "👥" },
+  { key: "subs", label: "订阅", icon: "📮" },
   { key: "revisions", label: "配置快照", icon: "⏱️" },
   { key: "audit", label: "审计日志", icon: "🛡️" },
   { key: "backup", label: "备份恢复", icon: "💾" },
@@ -159,6 +162,7 @@ export default function App() {
           {route === "traffic" && <TrafficPage />}
           {route === "nodes" && <NodesPage />}
           {route === "users" && <UsersPage />}
+          {route === "subs" && <SubsPage />}
           {route === "revisions" && <RevisionsPage />}
           {route === "audit" && <AuditPageView />}
           {route === "backup" && <BackupPage />}

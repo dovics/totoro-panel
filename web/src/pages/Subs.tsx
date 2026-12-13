@@ -1,0 +1,604 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, type SubProfile, type SubRouteRule, type SubTokenRow } from "../api";
+
+/**
+ * Subscription management (HYPE-89) + route profile editor (HYPE-95).
+ *
+ * Two cards:
+ *  1. 分流档案 — profile CRUD with an inline rule editor, presets and a
+ *     sing-box preview rendered from the current rules
+ *  2. 订阅 token — issue/rotate/revoke, QR, and per-token profile binding
+ */
+
+const MATCH_LABELS: Record<SubRouteRule["match"], string> = {
+  domain_suffix: "域名后缀",
+  domain: "域名",
+  domain_keyword: "域名关键字",
+  ip_cidr: "IP 段",
+  geosite: "Geosite",
+  geoip: "GeoIP",
+};
+
+const OUTBOUND_LABELS: Record<SubRouteRule["outbound"], string> = {
+  direct: "直连 DIRECT",
+  PROXY: "代理 PROXY",
+  block: "拦截 BLOCK",
+};
+
+const PRESETS: Record<string, { name: string; rules: SubRouteRule[]; finalOutbound: SubProfile["finalOutbound"]; options: SubProfile["options"] }> = {
+  "cn-direct": {
+    name: "国内直连 + 全局代理",
+    rules: [{ match: "geosite", value: "cn", outbound: "direct" }],
+    finalOutbound: "PROXY",
+    options: { blockAds: false },
+  },
+  global: {
+    name: "全局代理",
+    rules: [],
+    finalOutbound: "PROXY",
+    options: { blockAds: false },
+  },
+  "cn-direct-adblock": {
+    name: "绕过大陆 + 广告拦截",
+    rules: [{ match: "geosite", value: "cn", outbound: "direct" }],
+    finalOutbound: "PROXY",
+    options: { blockAds: true },
+  },
+};
+
+type DraftRule = SubRouteRule;
+
+function emptyRule(): DraftRule {
+  return { match: "domain_suffix", value: "", outbound: "direct" };
+}
+
+/** Build a small client-side sing-box route snippet for the preview card. */
+function previewConfig(profile: { rules: SubRouteRule[]; finalOutbound: string; blockAds: boolean }, nodeCount: number): string {
+  const rules: Record<string, unknown>[] = [
+    { ip_is_private: true, outbound: "direct" },
+    ...(profile.blockAds ? [{ rule_set: ["geosite-category-ads-all"], outbound: "block" }] : []),
+    ...profile.rules.map((r) => ({
+      [r.match === "ip_cidr" ? "ip_cidr" : r.match]: r.match === "ip_cidr" ? [r.value || "0.0.0.0/0"] : r.value || "…",
+      outbound: r.outbound,
+    })),
+  ];
+  const snippet = {
+    route: {
+      rules,
+      rule_set: [
+        ...(profile.rules.some((r) => r.match === "geosite" && r.value === "cn") || !profile.rules.length
+          ? [{ tag: "geosite-cn", url: "…/geosite-cn.srs" }]
+          : []),
+        ...(profile.blockAds ? [{ tag: "geosite-category-ads-all", url: "…/geosite-category-ads-all.srs" }] : []),
+      ],
+      final: profile.finalOutbound,
+    },
+    outbounds: [
+      ...(nodeCount ? [{ type: "selector", tag: "PROXY", note: `含 ${nodeCount} 个节点出站` }] : []),
+      ...(profile.blockAds ? [{ type: "block", tag: "block" }] : []),
+      { type: "direct", tag: "direct" },
+    ],
+  };
+  return JSON.stringify(snippet, null, 2);
+}
+
+export default function SubsPage() {
+  const [profiles, setProfiles] = useState<SubProfile[]>([]);
+  const [tokens, setTokens] = useState<SubTokenRow[]>([]);
+  const [users, setUsers] = useState<{ id: string; username: string }[]>([]);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [copied, setCopied] = useState("");
+  const [qrTokenId, setQrTokenId] = useState<string | null>(null);
+  const [qrUrl, setQrUrl] = useState("");
+
+  // profile editor state
+  const [editingId, setEditingId] = useState<string | null>(null); // null = new
+  const [showEditor, setShowEditor] = useState(false);
+  const [pName, setPName] = useState("");
+  const [pRules, setPRules] = useState<DraftRule[]>([]);
+  const [pFinal, setPFinal] = useState<SubProfile["finalOutbound"]>("PROXY");
+  const [pBlockAds, setPBlockAds] = useState(false);
+  const [pError, setPError] = useState("");
+  const [preview, setPreview] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [pf, tk, us] = await Promise.all([
+        api.subProfiles(),
+        api.subTokens(),
+        api.users("local"),
+      ]);
+      setProfiles(pf.profiles);
+      setTokens(tk.tokens);
+      setUsers(us.map((u) => ({ id: u.id, username: u.username })));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const profileName = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const p of profiles) m.set(p.id, p.name);
+    return m;
+  }, [profiles]);
+
+  const flash = (text: string) => {
+    setMessage(text);
+    setTimeout(() => setMessage(""), 2500);
+  };
+
+  // ---------- profile editor ----------
+
+  const openNewProfile = () => {
+    setEditingId(null);
+    setPName("新分流档案");
+    setPRules([{ match: "geosite", value: "cn", outbound: "direct" }]);
+    setPFinal("PROXY");
+    setPBlockAds(false);
+    setPError("");
+    setPreview(null);
+    setShowEditor(true);
+  };
+
+  const openEditProfile = (p: SubProfile) => {
+    setEditingId(p.id);
+    setPName(p.name);
+    setPRules(p.routeRules.map((r) => ({ ...r })));
+    setPFinal(p.finalOutbound);
+    setPBlockAds(p.options?.blockAds === true);
+    setPError("");
+    setPreview(null);
+    setShowEditor(true);
+  };
+
+  const applyPreset = (key: string) => {
+    const preset = PRESETS[key];
+    if (!preset) return;
+    setPName(preset.name);
+    setPRules(preset.rules.map((r) => ({ ...r })));
+    setPFinal(preset.finalOutbound);
+    setPBlockAds(preset.options?.blockAds === true);
+    setPError("");
+  };
+
+  const moveRule = (i: number, dir: -1 | 1) => {
+    setPRules((prev) => {
+      const next = [...prev];
+      const j = i + dir;
+      if (j < 0 || j >= next.length) return prev;
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+  };
+
+  const saveProfile = async () => {
+    setPError("");
+    const rules = pRules.filter((r) => r.value.trim() !== "");
+    const body = {
+      name: pName.trim() || "未命名档案",
+      routeRules: rules,
+      finalOutbound: pFinal,
+      options: { blockAds: pBlockAds },
+    };
+    try {
+      if (editingId) {
+        await api.updateSubProfile(editingId, body);
+        flash("分流档案已保存");
+      } else {
+        await api.createSubProfile(body);
+        flash("分流档案已创建");
+      }
+      setShowEditor(false);
+      refresh();
+    } catch (e) {
+      setPError((e as Error).message);
+    }
+  };
+
+  const removeProfile = async (p: SubProfile) => {
+    const who = p.tokenCount ? `（${p.tokenCount} 个订阅正在使用，删除后它们将回退默认档案）` : "";
+    if (!confirm(`确认删除分流档案「${p.name}」${who}？`)) return;
+    try {
+      await api.deleteSubProfile(p.id);
+      flash("已删除");
+      refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const resetBuiltin = async () => {
+    if (!confirm("将内置默认档案恢复为出厂规则（国内直连 + 全局代理）？当前自定义规则会丢失。")) return;
+    try {
+      await api.resetSubProfile("profile-default");
+      flash("已恢复默认规则");
+      refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const makeDefault = async (p: SubProfile) => {
+    try {
+      await api.updateSubProfile(p.id, { isDefault: true } as Partial<SubProfile>);
+      flash(`「${p.name}」已设为默认档案`);
+      refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const doPreview = () => {
+    setPreview(
+      previewConfig(
+        { rules: pRules.filter((r) => r.value.trim()), finalOutbound: pFinal, blockAds: pBlockAds },
+        tokens.length,
+      ),
+    );
+  };
+
+  // ---------- tokens ----------
+
+  const issueToken = async (userId: string) => {
+    try {
+      const r = await api.issueSubToken(userId);
+      await navigator.clipboard.writeText(r.subUrl).catch(() => undefined);
+      flash(`订阅链接已签发并复制（仅此一次展示）：${r.subUrl}`);
+      refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const rotateToken = async (t: SubTokenRow) => {
+    if (!confirm(`确认重置 ${t.username ?? "该用户"} 的订阅 token？旧链接立即失效。`)) return;
+    try {
+      const r = await api.rotateSubToken(t.id);
+      await navigator.clipboard.writeText(r.subUrl).catch(() => undefined);
+      flash(`新链接已复制（仅此一次展示）：${r.subUrl}`);
+      refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const revokeToken = async (t: SubTokenRow) => {
+    if (!confirm(`确认吊销 ${t.username ?? "该用户"} 的订阅 token？`)) return;
+    try {
+      await api.revokeSubToken(t.id);
+      flash("已吊销");
+      refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const bindProfile = async (t: SubTokenRow, profileId: string | null) => {
+    try {
+      await api.setSubTokenProfile(t.id, profileId);
+      flash(profileId ? "已切换分流档案，客户端下次更新订阅即生效" : "已回退默认档案");
+      refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const copy = async (text: string, key: string) => {
+    await navigator.clipboard.writeText(text);
+    setCopied(key);
+    setTimeout(() => setCopied(""), 1500);
+  };
+
+  const showQr = async (t: SubTokenRow) => {
+    // the QR endpoint needs the plaintext token; if it is gone (restart),
+    // tell the user to rotate instead of showing a broken image
+    try {
+      const res = await fetch(`/api/subs/${t.id}/qr`);
+      if (res.status === 404) {
+        setError("明文链接已不可用（面板重启后丢失），请重置 token 后再扫码");
+        return;
+      }
+      const blob = await res.blob();
+      setQrUrl(URL.createObjectURL(blob));
+      setQrTokenId(t.id);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold">订阅管理</h2>
+        <button className="btn-primary" onClick={openNewProfile}>
+          ＋ 新建分流档案
+        </button>
+      </div>
+
+      {error && <div className="card text-sm text-red-400">{error}</div>}
+      {message && <div className="card text-sm text-emerald-400">{message}</div>}
+
+      {/* ---------- route profiles ---------- */}
+      <div className="card space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-medium">分流档案</h3>
+          <span className="text-xs text-zinc-500">
+            订阅的路由规则模板；未绑定的订阅使用带 ★ 的默认档案
+          </span>
+        </div>
+        <div className="space-y-2">
+          {profiles.map((p) => (
+            <div key={p.id} className="rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-zinc-100">
+                  {p.name} {p.isDefault && <span title="默认档案">★</span>}
+                  {p.builtin && <span className="badge badge-gray ml-1">内置</span>}
+                </span>
+                <span className="text-xs text-zinc-500">
+                  {p.routeRules.length} 条规则 → {p.finalOutbound}
+                  {p.options?.blockAds ? " · 广告拦截" : ""}
+                </span>
+                <span className="text-xs text-zinc-500">{p.tokenCount} 个订阅使用</span>
+                <div className="ml-auto flex gap-2">
+                  {!p.isDefault && (
+                    <button className="btn-ghost" onClick={() => makeDefault(p)}>
+                      设为默认
+                    </button>
+                  )}
+                  <button className="btn-ghost" onClick={() => openEditProfile(p)}>
+                    编辑
+                  </button>
+                  {p.builtin && (
+                    <button className="btn-ghost" onClick={resetBuiltin}>
+                      恢复默认
+                    </button>
+                  )}
+                  {!p.builtin && (
+                    <button className="btn-danger" onClick={() => removeProfile(p)}>
+                      删除
+                    </button>
+                  )}
+                </div>
+              </div>
+              {p.routeRules.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {p.routeRules.map((r, i) => (
+                    <span key={i} className="badge badge-gray font-mono text-[11px]">
+                      {r.match}:{r.value} → {r.outbound}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* ---------- profile editor ---------- */}
+      {showEditor && (
+        <div className="card space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-medium">{editingId ? "编辑分流档案" : "新建分流档案"}</h3>
+            <span className="text-xs text-zinc-500">预置模板：</span>
+            {Object.entries(PRESETS).map(([key, preset]) => (
+              <button key={key} className="btn-ghost !py-1 !text-xs" onClick={() => applyPreset(key)}>
+                {preset.name}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label className="label">档案名称</label>
+              <input className="input" value={pName} onChange={(e) => setPName(e.target.value)} />
+            </div>
+            <div>
+              <label className="label">兜底出站（未命中任何规则时）</label>
+              <select
+                className="input"
+                value={pFinal}
+                onChange={(e) => setPFinal(e.target.value as SubProfile["finalOutbound"])}
+              >
+                <option value="PROXY">代理 PROXY</option>
+                <option value="direct">直连 DIRECT</option>
+                <option value="block">拦截 BLOCK</option>
+              </select>
+            </div>
+            <div className="flex items-end">
+              <label className="flex items-center gap-2 text-sm text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={pBlockAds}
+                  onChange={(e) => setPBlockAds(e.target.checked)}
+                  className="size-4 accent-indigo-600"
+                />
+                广告拦截（geosite 广告域名 → BLOCK）
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <label className="label !mb-0">分流规则（从上到下匹配，命中即停）</label>
+              <button className="btn-ghost !py-1 !text-xs" onClick={() => setPRules((p) => [...p, emptyRule()])}>
+                ＋ 添加规则
+              </button>
+            </div>
+            <div className="space-y-2">
+              {pRules.length === 0 && (
+                <div className="text-xs text-zinc-500">无规则 — 所有流量走兜底出站（私有 IP 仍直连）</div>
+              )}
+              {pRules.map((rule, i) => (
+                <div key={i} className="flex flex-wrap items-center gap-2">
+                  <span className="w-5 text-center text-xs text-zinc-500">{i + 1}</span>
+                  <select
+                    className="input !w-36"
+                    value={rule.match}
+                    onChange={(e) =>
+                      setPRules((prev) =>
+                        prev.map((r, j) => (j === i ? { ...r, match: e.target.value as DraftRule["match"] } : r)),
+                      )
+                    }
+                  >
+                    {(Object.keys(MATCH_LABELS) as DraftRule["match"][]).map((m) => (
+                      <option key={m} value={m}>
+                        {MATCH_LABELS[m]}（{m}）
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    className="input !w-64 flex-1"
+                    value={rule.value}
+                    placeholder={rule.match === "ip_cidr" ? "10.0.0.0/8" : rule.match === "geosite" ? "cn" : ".cn"}
+                    onChange={(e) =>
+                      setPRules((prev) => prev.map((r, j) => (j === i ? { ...r, value: e.target.value } : r)))
+                    }
+                  />
+                  <span className="text-xs text-zinc-500">→</span>
+                  <select
+                    className="input !w-36"
+                    value={rule.outbound}
+                    onChange={(e) =>
+                      setPRules((prev) =>
+                        prev.map((r, j) => (j === i ? { ...r, outbound: e.target.value as DraftRule["outbound"] } : r)),
+                      )
+                    }
+                  >
+                    {(Object.keys(OUTBOUND_LABELS) as DraftRule["outbound"][]).map((o) => (
+                      <option key={o} value={o}>
+                        {OUTBOUND_LABELS[o]}
+                      </option>
+                    ))}
+                  </select>
+                  <button className="btn-ghost !px-2" title="上移" disabled={i === 0} onClick={() => moveRule(i, -1)}>
+                    ↑
+                  </button>
+                  <button
+                    className="btn-ghost !px-2"
+                    title="下移"
+                    disabled={i === pRules.length - 1}
+                    onClick={() => moveRule(i, 1)}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    className="btn-danger !px-2"
+                    title="删除规则"
+                    onClick={() => setPRules((prev) => prev.filter((_, j) => j !== i))}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {pError && <div className="text-sm text-red-400">{pError}</div>}
+
+          {preview && (
+            <pre className="max-h-64 overflow-auto rounded-lg bg-zinc-950 p-3 font-mono text-xs text-zinc-300">
+              {preview}
+            </pre>
+          )}
+
+          <div className="flex gap-2">
+            <button className="btn-primary" onClick={saveProfile}>
+              保存
+            </button>
+            <button className="btn-ghost" onClick={doPreview}>
+              预览 sing-box 配置
+            </button>
+            <button className="btn-ghost" onClick={() => setShowEditor(false)}>
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- tokens ---------- */}
+      <div className="card space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-medium">订阅 Token</h3>
+          <span className="text-xs text-zinc-500">每用户一个；切换档案后客户端下次更新订阅即生效</span>
+        </div>
+        {tokens.length === 0 ? (
+          <div className="text-sm text-zinc-500">
+            还没有订阅 token。在下方为用户签发一个，客户端导入后即可使用。
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {tokens.map((t) => (
+              <div key={t.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2">
+                <span className="font-medium text-zinc-100">{t.username ?? "（用户已删除）"}</span>
+                <span className="badge badge-gray font-mono">尾号 {t.tokenTail}</span>
+                <span className="text-xs text-zinc-500">
+                  {t.accessCount} 次拉取{t.lastAccessAt ? ` · 最近 ${t.lastAccessAt.replace("T", " ").slice(0, 16)}` : ""}
+                </span>
+                <label className="ml-auto flex items-center gap-1.5 text-xs text-zinc-400">
+                  使用档案
+                  <select
+                    className="input !w-40 !py-1"
+                    value={t.profileId ?? ""}
+                    onChange={(e) => bindProfile(t, e.target.value || null)}
+                  >
+                    {profiles.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                        {p.isDefault ? " ★" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex gap-2">
+                  <button className="btn-ghost" onClick={() => showQr(t)}>
+                    二维码
+                  </button>
+                  <button className="btn-ghost" onClick={() => rotateToken(t)}>
+                    重置
+                  </button>
+                  <button className="btn-danger" onClick={() => revokeToken(t)}>
+                    吊销
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {users.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800 pt-3">
+            <span className="text-xs text-zinc-500">为用户签发：</span>
+            {users.map((u) => (
+              <button key={u.id} className="btn-ghost !py-1 !text-xs" onClick={() => issueToken(u.id)}>
+                ＠{u.username}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ---------- QR modal ---------- */}
+      {qrTokenId && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70"
+          onClick={() => {
+            setQrTokenId(null);
+            setQrUrl("");
+          }}
+        >
+          <div className="card space-y-3 text-center" onClick={(e) => e.stopPropagation()}>
+            <div className="font-medium">扫码导入订阅</div>
+            {qrUrl && <img src={qrUrl} alt="订阅二维码" className="mx-auto size-64 rounded-lg bg-white p-2" />}
+            <div className="text-xs text-zinc-500">用手机客户端（Shadowrocket / SFI / v2rayNG 等）扫码即可导入</div>
+          </div>
+        </div>
+      )}
+
+      {copied && <div className="fixed bottom-4 right-4 rounded bg-zinc-800 px-3 py-1.5 text-xs">已复制</div>}
+    </div>
+  );
+}
