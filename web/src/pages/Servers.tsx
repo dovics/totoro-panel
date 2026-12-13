@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useServers, TestBadge, type ServerRow } from "../servers";
 
@@ -129,6 +129,182 @@ const AUTH_MODE_LABEL: Record<Draft["authMode"], string> = {
   "private-key": "私钥登录",
 };
 
+const STEP_LABEL: Record<string, string> = {
+  "inbound:vless": "创建 VLESS+Reality 入站",
+  "inbound:hysteria2": "创建 Hysteria2 入站",
+  user: "创建默认代理用户",
+  install: "远端安装 sing-box",
+  deploy: "渲染并部署配置",
+};
+
+function stepLabel(step: string): string {
+  return STEP_LABEL[step] ?? step;
+}
+
+type BootstrapStepView = { step: string; ok: boolean; detail: string };
+
+/**
+ * Post-create wizard: drives POST /bootstrap for a just-registered server.
+ * Steps stream in only after the call resolves (single request), so this
+ * renders the final step list plus a spinner while it runs.
+ */
+function BootstrapWizard({
+  server,
+  onClose,
+  onFinished,
+}: {
+  server: ServerRow;
+  onClose: () => void;
+  onFinished: (ok: boolean) => void;
+}) {
+  const [protocols, setProtocols] = useState<{ vless: boolean; hysteria2: boolean }>({
+    vless: true,
+    hysteria2: true,
+  });
+  const [vlessPort, setVlessPort] = useState("443");
+  const [hy2Port, setHy2Port] = useState("36712");
+  const [username, setUsername] = useState("");
+  const [deployAfter, setDeployAfter] = useState(true);
+  const [running, setRunning] = useState(false);
+  const [steps, setSteps] = useState<BootstrapStepView[] | null>(null);
+  const [ok, setOk] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async () => {
+    setRunning(true);
+    setError("");
+    try {
+      const chosen: ("vless" | "hysteria2")[] = [];
+      if (protocols.vless) chosen.push("vless");
+      if (protocols.hysteria2) chosen.push("hysteria2");
+      if (!chosen.length) {
+        setError("至少选择一种协议");
+        return;
+      }
+      const r = await api.bootstrap(server.id, {
+        protocols: chosen,
+        vlessPort: protocols.vless ? Number(vlessPort) || 443 : undefined,
+        hy2Port: protocols.hysteria2 ? Number(hy2Port) || 36712 : undefined,
+        adminUsername: username.trim() || undefined,
+        deployAfter,
+      });
+      setSteps(r.steps);
+      setOk(r.ok);
+      onFinished(r.ok);
+    } catch (err) {
+      setError((err as Error).message || "接入向导执行失败");
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/60 p-4">
+      <div className="card w-full max-w-lg space-y-4">
+        <div>
+          <h2 className="text-base font-semibold">接入向导 — {server.name}</h2>
+          <p className="mt-1 text-sm text-zinc-500">
+            自动创建默认入站（自动生成密钥/证书）、默认代理用户，并渲染部署配置。已存在的同名节点/用户会跳过，不会覆盖。
+          </p>
+        </div>
+
+        {!steps && (
+          <div className="space-y-3">
+            <div className="flex gap-4">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={protocols.vless}
+                  onChange={(e) => setProtocols({ ...protocols, vless: e.target.checked })}
+                />
+                VLESS + Reality
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={protocols.hysteria2}
+                  onChange={(e) => setProtocols({ ...protocols, hysteria2: e.target.checked })}
+                />
+                Hysteria2
+              </label>
+            </div>
+            {protocols.vless && (
+              <div>
+                <label className="label">VLESS 端口</label>
+                <input className="input" value={vlessPort} onChange={(e) => setVlessPort(e.target.value)} />
+              </div>
+            )}
+            {protocols.hysteria2 && (
+              <div>
+                <label className="label">Hysteria2 端口</label>
+                <input className="input" value={hy2Port} onChange={(e) => setHy2Port(e.target.value)} />
+              </div>
+            )}
+            <div>
+              <label className="label">默认代理用户名（默认使用面板管理员）</label>
+              <input
+                className="input"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="admin"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={deployAfter}
+                onChange={(e) => setDeployAfter(e.target.checked)}
+              />
+              完成后立即渲染并部署配置
+            </label>
+            {server.type === "ssh" && deployAfter && (
+              <p className="text-xs text-amber-400/80">
+                将通过 SSH 在远端安装（如缺失）sing-box 并部署配置，耗时取决于网络。
+              </p>
+            )}
+            {error && <div className="text-sm text-red-400">{error}</div>}
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn-ghost" onClick={onClose} disabled={running}>
+                取消
+              </button>
+              <button className="btn-primary" onClick={submit} disabled={running}>
+                {running ? "执行中…" : "开始接入"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {steps && (
+          <div className="space-y-2">
+            {steps.map((s) => (
+              <div key={s.step} className="flex items-start gap-2 text-sm">
+                <span className={s.ok ? "text-emerald-400" : "text-red-400"}>{s.ok ? "✓" : "✗"}</span>
+                <div className="min-w-0">
+                  <span className="text-zinc-300">{stepLabel(s.step)}</span>
+                  <span className="ml-2 break-all text-xs text-zinc-500">{s.detail}</span>
+                </div>
+              </div>
+            ))}
+            {running && <div className="text-sm text-zinc-500">执行中…</div>}
+            {!running && (
+              <p className={`text-sm ${ok ? "text-emerald-400" : "text-red-400"}`}>
+                {ok
+                  ? "接入完成，可在节点/用户页查看并获取分享链接。"
+                  : "接入未全部完成：已创建的对象会保留，修复后重试即可从断点继续。"}
+              </p>
+            )}
+            <div className="flex justify-end">
+              <button className="btn-primary" onClick={onClose}>
+                完成
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function ServersPage() {
   const { servers, error, loading, refresh } = useServers();
   const [showForm, setShowForm] = useState(false);
@@ -138,6 +314,8 @@ export default function ServersPage() {
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [testing, setTesting] = useState<Record<string, string | undefined>>({});
+  const [wizardFor, setWizardFor] = useState<ServerRow | null>(null);
+  const [bootstrapped, setBootstrapped] = useState<Record<string, boolean>>({});
 
   const openCreate = () => {
     setEditing(null);
@@ -214,7 +392,38 @@ export default function ServersPage() {
     }
   };
 
+  // Fetch each server's bootstrap state once for the wizard badge.
+  const refreshBootstrapState = () => {
+    for (const s of servers) {
+      api.bootstrapState(s.id).then(
+        (st) => setBootstrapped((b) => ({ ...b, [s.id]: st.bootstrapped })),
+        () => undefined,
+      );
+    }
+  };
+
+  const openWizard = (s: ServerRow) => {
+    setMessage(null);
+    setWizardFor(s);
+  };
+
   const sshServers = servers.filter((s) => s.type === "ssh");
+
+  // Keep the bootstrap badge fresh: fetch on mount and after each refresh.
+  useEffect(() => {
+    let alive = true;
+    for (const s of servers) {
+      api.bootstrapState(s.id).then(
+        (st) => {
+          if (alive) setBootstrapped((b) => ({ ...b, [s.id]: st.bootstrapped }));
+        },
+        () => undefined,
+      );
+    }
+    return () => {
+      alive = false;
+    };
+  }, [servers]);
 
   return (
     <div className="space-y-4">
@@ -275,6 +484,12 @@ export default function ServersPage() {
                   )}
                 </div>
                 <div className="flex shrink-0 gap-2">
+                  <button
+                    className={bootstrapped[s.id] ? "btn-ghost" : "btn-primary"}
+                    onClick={() => openWizard(s)}
+                  >
+                    {bootstrapped[s.id] ? "重新接入" : "接入向导"}
+                  </button>
                   {s.type === "ssh" && (
                     <button
                       className="btn-ghost"
@@ -451,6 +666,18 @@ export default function ServersPage() {
       )}
       {/* keep sshServers referenced for potential future summary bar */}
       <span className="hidden">{sshServers.length}</span>
+
+      {wizardFor && (
+        <BootstrapWizard
+          server={wizardFor}
+          onClose={() => {
+            setWizardFor(null);
+            refresh();
+            refreshBootstrapState();
+          }}
+          onFinished={() => refreshBootstrapState()}
+        />
+      )}
     </div>
   );
 }
