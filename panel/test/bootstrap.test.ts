@@ -270,6 +270,65 @@ describe("bootstrap endpoint idempotency", () => {
   });
 });
 
+describe("bootstrap progress endpoint", () => {
+  test("running=false + null progress before any run; audit-reconstructed after finish", async () => {
+    bootstrap();
+    await login();
+    const id = await createSshServer("boot-progress");
+
+    const empty = await api("GET", `/api/servers-config/${id}/bootstrap-progress`);
+    expect(empty.status).toBe(200);
+    const e = (await empty.json()) as { running: boolean; progress: unknown };
+    expect(e.running).toBe(false);
+    expect(e.progress).toBeNull();
+
+    // a completed run (deploy skipped -> pure DB path) leaves a terminal
+    // progress view retrievable afterwards
+    await api("POST", `/api/servers-config/${id}/bootstrap`, { deployAfter: false });
+    const done = await api("GET", `/api/servers-config/${id}/bootstrap-progress`);
+    const d = (await done.json()) as {
+      running: boolean;
+      progress: { status: string; steps: { step: string; ok: boolean }[]; message: string | null };
+    };
+    expect(d.running).toBe(false);
+    expect(d.progress).toBeTruthy();
+    expect(d.progress.status).toBe("done");
+    const stepNames = d.progress.steps.map((s) => s.step);
+    expect(stepNames).toContain("inbound:vless");
+    expect(stepNames).toContain("user");
+    expect(d.progress.steps.every((s) => s.ok)).toBe(true);
+  });
+
+  test("404 for unknown server; requires auth", async () => {
+    bootstrap();
+    cookie = "";
+    const unauth = await app.request("http://localhost/api/servers-config/abc/bootstrap-progress");
+    expect(unauth.status).toBe(401);
+    await login();
+    const missing = await api("GET", "/api/servers-config/nope/bootstrap-progress");
+    expect(missing.status).toBe(404);
+  });
+
+  test("failed run reports error status with the failure message", async () => {
+    bootstrap();
+    await login();
+    const id = await createSshServer("boot-progress-fail");
+    // remote pipeline fails fast against the closed loopback port
+    const r = await api("POST", `/api/servers-config/${id}/bootstrap`, {});
+    expect(r.status).toBe(422);
+    const done = await api("GET", `/api/servers-config/${id}/bootstrap-progress`);
+    const d = (await done.json()) as {
+      running: boolean;
+      progress: { status: string; message: string | null; steps: { ok: boolean }[] };
+    };
+    expect(d.running).toBe(false);
+    expect(d.progress.status).toBe("error");
+    expect(d.progress.message).toBeTruthy();
+    // steps completed before the failure are still listed as ok
+    expect(d.progress.steps.some((s) => s.ok)).toBe(true);
+  }, 20_000);
+});
+
 describe("local-server bootstrap", () => {
   test("runs without SSH; second run reports alreadyBootstrapped", async () => {
     bootstrap();

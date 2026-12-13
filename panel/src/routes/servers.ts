@@ -18,6 +18,13 @@ import {
   type BootstrapStep,
   type Protocol,
 } from "../singbox/bootstrap";
+import {
+  isBootstrapping,
+  startBootstrap,
+  recordBootstrapStep,
+  finishBootstrap,
+  bootstrapProgress,
+} from "../lib/progress";
 
 /**
  * Server registry (stage 1). `type='local'` is the panel-managed local
@@ -324,7 +331,20 @@ export function serverRoutes() {
     return c.json({ ok: true, message: result.message });
   });
 
-  // GET /:id/bootstrap-state — wizard state: which defaults already exist
+  // GET /:id/bootstrap-progress — live wizard progress for the UI. Sources:
+  // in-memory registry while running, audit trail after a panel restart.
+  routes.get("/:id/bootstrap-progress", (c) => {
+    const id = c.req.param("id");
+    const [row] = getDb().select().from(servers).where(eq(servers.id, id)).all();
+    if (!row) return c.json({ error: "服务器不存在" }, 404);
+    const progress = bootstrapProgress(id);
+    return c.json({ ok: true, running: isBootstrapping(id), progress });
+  });
+
+  // POST /:id/bootstrap — one-shot wizard: default inbounds + default user
+  // + render/deploy. Idempotent: existing tags/usernames are skipped, a
+  // fully bootstrapped server with no deploy need returns alreadyBootstrapped.
+  // Runs in the background; the wizard polls bootstrap-progress for live steps.
   routes.get("/:id/bootstrap-state", (c) => {
     const db = getDb();
     const id = c.req.param("id");
@@ -333,9 +353,6 @@ export function serverRoutes() {
     return c.json(bootstrapState(id));
   });
 
-  // POST /:id/bootstrap — one-shot wizard: default inbounds + default user
-  // + render/deploy. Idempotent: existing tags/usernames are skipped, a
-  // fully bootstrapped server with no deploy need returns alreadyBootstrapped.
   const bootstrapBody = z.object({
     protocols: z.array(z.enum(["vless", "hysteria2"])).optional(),
     vlessPort: z.number().int().min(1).max(65535).optional(),
@@ -355,6 +372,12 @@ export function serverRoutes() {
     const actor = actorFrom(c);
     const ip = c.req.header("x-forwarded-for") ?? null;
 
+    // One bootstrap per server at a time; the wizard polls progress instead
+    // of blocking on this POST.
+    if (!startBootstrap(id)) {
+      return c.json({ error: "该服务器已有接入向导在执行中，请等待完成" }, 409);
+    }
+
     recordAudit({
       actor,
       action: "server.bootstrap",
@@ -363,13 +386,15 @@ export function serverRoutes() {
       ip,
     });
 
+    const onStep = (step: BootstrapStep) => recordBootstrapStep(id, step);
     const result = await bootstrapServer(id, body as {
       protocols?: Protocol[];
       vlessPort?: number;
       hy2Port?: number;
       adminUsername?: string;
       deployAfter?: boolean;
-    });
+    }, onStep);
+    finishBootstrap(id, result.ok ? undefined : (result.error ?? "未知错误"));
 
     // Every sub-step lands in the audit trail: bootstrap.<step> entries
     // describe what was created/skipped/failed, plus the SSH commands of
