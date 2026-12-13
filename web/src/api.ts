@@ -399,8 +399,13 @@ export const api = {
   remoteBackups: (id: string) =>
     req<{ file: string; mtime: string }[]>("GET", `/api/servers/${id}/remote-backups`),
 
-  // audit
-  audit: (limit = 100) => req<AuditEntry[]>("GET", `/api/audit?limit=${limit}`),
+  // audit — GET /api/audit returns a paginated page ({items,total,page,limit});
+  // unwrap to the entry array for the simple "latest N" consumers
+  // (Dashboard / Settings). Use auditQuery() for the full audit page UI.
+  audit: async (limit = 100): Promise<AuditEntry[]> => {
+    const page = await req<AuditPage>("GET", `/api/audit?limit=${limit}`);
+    return page.items ?? [];
+  },
   auditQuery: (params: {
     page?: number;
     limit?: number;

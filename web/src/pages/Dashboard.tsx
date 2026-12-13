@@ -52,7 +52,7 @@ export default function DashboardPage() {
         /* ignore */
       }
       try {
-        setTraffic((await api.trafficOverview()).users);
+        setTraffic((await api.trafficOverview()).users ?? []);
       } catch {
         /* stats is best-effort */
       }

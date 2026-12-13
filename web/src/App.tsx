@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
+import ErrorBoundary from "./ErrorBoundary";
 import LoginPage from "./pages/Login";
 import DashboardPage from "./pages/Dashboard";
 import ServersPage from "./pages/Servers";
@@ -150,18 +151,20 @@ export default function App() {
 
       {/* main */}
       <main className="min-w-0 flex-1 px-6 py-6">
-        {route === "dashboard" && <DashboardPage />}
-        {route === "servers" && <ServersPage />}
-        {route === "live-connections" && <LiveConnectionsPage servers={servers} />}
-        {route === "devices" && <DevicesPage servers={servers} />}
-        {route === "traffic" && <TrafficPage />}
-        {route === "nodes" && <NodesPage />}
-        {route === "users" && <UsersPage />}
-        {route === "revisions" && <RevisionsPage />}
-        {route === "audit" && <AuditPageView />}
-        {route === "backup" && <BackupPage />}
-        {route === "logs" && <LogsPage servers={servers} />}
-        {route === "settings" && <SettingsPage onChanged={refreshAuth} />}
+        <ErrorBoundary>
+          {route === "dashboard" && <DashboardPage />}
+          {route === "servers" && <ServersPage />}
+          {route === "live-connections" && <LiveConnectionsPage servers={servers} />}
+          {route === "devices" && <DevicesPage servers={servers} />}
+          {route === "traffic" && <TrafficPage />}
+          {route === "nodes" && <NodesPage />}
+          {route === "users" && <UsersPage />}
+          {route === "revisions" && <RevisionsPage />}
+          {route === "audit" && <AuditPageView />}
+          {route === "backup" && <BackupPage />}
+          {route === "logs" && <LogsPage servers={servers} />}
+          {route === "settings" && <SettingsPage onChanged={refreshAuth} />}
+        </ErrorBoundary>
       </main>
     </div>
   );
