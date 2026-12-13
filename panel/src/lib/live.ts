@@ -1,0 +1,332 @@
+/**
+ * Live connection/traffic snapshot store (stage 5, HYPE-86).
+ *
+ * A poller per online server pulls Clash API /connections via the SSH
+ * tunnel (plain JSON REST, ~1s cadence; the WS stream only adds push
+ * semantics, the JSON body is identical). From consecutive snapshots it
+ * derives:
+ *   - per-connection upload/download deltas -> per-source-IP up/down rate
+ *   - device registry persistence (devices table: first/last seen)
+ *
+ * Everything lives in memory; only the devices table is persistent.
+ */
+import { getDb } from "../db";
+import { devices } from "../db/schema";
+import { eq } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { tunnelState } from "./tunnel";
+
+// ---------- Clash API /connections types (subset we consume) -----------------
+
+export type ClashConn = {
+  id: string;
+  metadata: {
+    network: string;
+    type: string;
+    sourceIP: string;
+    sourcePort: string;
+    destinationIP?: string;
+    destinationPort?: string;
+    host?: string;
+    process?: string;
+  };
+  upload: number;
+  download: number;
+  start: string;
+  chains: string[];
+  rule: string;
+  rulePayload?: string;
+};
+
+export type ClashConnectionsReply = {
+  downloadTotal: number;
+  uploadTotal: number;
+  connections: ClashConn[] | null;
+  memory?: number;
+};
+
+// ---------- derived live view -------------------------------------------------
+
+export type LiveDevice = {
+  ip: string;
+  online: boolean;
+  lastSeen: string | null;
+  activeConns: number;
+  /** Summed across the device's active connections, bytes/sec. */
+  upBps: number;
+  downBps: number;
+};
+
+export type LiveConnection = {
+  id: string;
+  source: string;
+  dest: string;
+  network: string;
+  inboundTag: string;
+  chains: string[];
+  upBps: number;
+  downBps: number;
+  /** Cumulative bytes on this connection (lifetime). */
+  upTotal: number;
+  downTotal: number;
+  start: string;
+};
+
+export type ServerLiveSnapshot = {
+  serverId: string;
+  fetchedAt: string;
+  /** Aggregate up/down rates across all active connections. */
+  upBps: number;
+  downBps: number;
+  devices: LiveDevice[];
+  connections: LiveConnection[];
+};
+
+const ONLINE_WINDOW_MS = 3 * 60 * 1000;
+
+type PrevConn = { up: number; down: number; seen: string };
+
+type ServerPollState = {
+  prev: Map<string, PrevConn>;
+  snapshot: ServerLiveSnapshot | null;
+  lastPollError: string | null;
+  lastPollAt: string | null;
+  lastOkAt: string | null;
+};
+
+/** serverId -> poll state. One poller per online server. */
+const pollers = new Map<string, ServerPollState>();
+
+/** serverId -> in-flight /connections fetch promise (dedup). */
+const inflight = new Map<string, Promise<ClashConnectionsReply | null>>();
+
+/** Per-server callback fired after every successful ingest (WS fan-out). */
+const ingestHooks = new Map<string, (serverId: string) => void>();
+
+export function setIngestHook(serverId: string, fn: (serverId: string) => void): void {
+  ingestHooks.set(serverId, fn);
+}
+
+function getPollState(serverId: string): ServerPollState {
+  let s = pollers.get(serverId);
+  if (!s) {
+    s = { prev: new Map(), snapshot: null, lastPollError: null, lastPollAt: null, lastOkAt: null };
+    pollers.set(serverId, s);
+  }
+  return s;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function normIp(ip: string): string {
+  // Clash reports IPv6-mapped IPv4 as ::ffff:1.2.3.4 — show plain IPv4.
+  return ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+}
+
+function destOf(meta: ClashConn["metadata"]): string {
+  if (meta.host) return `${meta.host}:${meta.destinationPort ?? ""}`;
+  return `${meta.destinationIP ?? "?"}:${meta.destinationPort ?? ""}`;
+}
+
+/**
+ * Compute the next live snapshot from a fresh /connections reply.
+ * Also updates the devices table (registry part only: first/last seen).
+ */
+export function ingestConnections(
+  serverId: string,
+  reply: ClashConnectionsReply,
+): ServerLiveSnapshot {
+  const s = getPollState(serverId);
+  const now = Date.now();
+  const nowStr = nowIso();
+  const conns = reply.connections ?? [];
+
+  // Per-source aggregation
+  const devAgg = new Map<string, { conns: number; upBps: number; downBps: number; lastSeen: string }>();
+  const connViews: LiveConnection[] = [];
+  const seenNow = new Set<string>();
+
+  let totalUp = 0;
+  let totalDown = 0;
+
+  for (const c of conns) {
+    const prev = s.prev.get(c.id);
+    const dt = prev ? (now - new Date(prev.seen).getTime()) / 1000 : 0;
+    const upBps = prev && dt > 0 ? Math.max(0, (c.upload - prev.up) / dt) : 0;
+    const downBps = prev && dt > 0 ? Math.max(0, (c.download - prev.down) / dt) : 0;
+
+    const src = normIp(c.metadata.sourceIP);
+    const view: LiveConnection = {
+      id: c.id,
+      source: src,
+      dest: destOf(c.metadata),
+      network: c.metadata.network,
+      inboundTag: c.metadata.type === "inner" ? c.rule : (c.chains[0] ?? ""),
+      chains: c.chains,
+      upBps: Math.round(upBps),
+      downBps: Math.round(downBps),
+      upTotal: c.upload,
+      downTotal: c.download,
+      start: c.start,
+    };
+    connViews.push(view);
+    seenNow.add(c.id);
+
+    let d = devAgg.get(src);
+    if (!d) {
+      d = { conns: 0, upBps: 0, downBps: 0, lastSeen: c.start };
+      devAgg.set(src, d);
+    }
+    d.conns += 1;
+    d.upBps += upBps;
+    d.downBps += downBps;
+    if (c.start > d.lastSeen) d.lastSeen = c.start;
+
+    totalUp += upBps;
+    totalDown += downBps;
+  }
+
+  const cutoff = now - ONLINE_WINDOW_MS;
+  for (const [ip, info] of devAgg) {
+    if (new Date(info.lastSeen).getTime() < cutoff) {
+      devAgg.delete(ip);
+    }
+  }
+  // Offline devices from the previous snapshot stay visible (greyed) until
+  // their lastSeen is older than the window, so we merge: aggregated live
+  // devices + persisted last_seen from the devices table.
+  const db = getDb();
+  const persisted = db.select().from(devices).where(eq(devices.serverId, serverId)).all();
+  for (const row of persisted) {
+    if (!devAgg.has(row.ip) && row.lastSeenAt && new Date(row.lastSeenAt).getTime() >= cutoff) {
+      devAgg.set(row.ip, { conns: 0, upBps: 0, downBps: 0, lastSeen: row.lastSeenAt });
+    }
+  }
+
+  // Upsert registry rows (first_seen immutable, last_seen bumped).
+  const existingRows = db.select().from(devices).where(eq(devices.serverId, serverId)).all();
+  const byIp = new Map(existingRows.map((r) => [r.ip, r]));
+  for (const [ip, info] of devAgg) {
+    const row = byIp.get(ip);
+    if (!row) {
+      db.insert(devices)
+        .values({ id: randomUUID(), serverId, ip, firstSeenAt: nowStr, lastSeenAt: info.lastSeen })
+        .run();
+    } else if (info.conns > 0 && info.lastSeen > row.lastSeenAt) {
+      db.update(devices)
+        .set({ lastSeenAt: info.lastSeen, updatedAt: nowStr })
+        .where(eq(devices.id, row.id))
+        .run();
+    }
+  }
+
+  // Prune per-connection history for closed connections (keep 2 polls).
+  for (const id of [...s.prev.keys()]) {
+    if (!seenNow.has(id)) s.prev.delete(id);
+  }
+
+  const devicesLive: LiveDevice[] = [...devAgg.entries()]
+    .map(([ip, d]) => ({
+      ip,
+      online: new Date(d.lastSeen).getTime() >= now - ONLINE_WINDOW_MS && d.conns > 0,
+      lastSeen: d.lastSeen,
+      activeConns: d.conns,
+      upBps: Math.round(d.upBps),
+      downBps: Math.round(d.downBps),
+    }))
+    .sort((a, b) => b.upBps + b.downBps - (a.upBps + a.downBps));
+
+  const snapshot: ServerLiveSnapshot = {
+    serverId,
+    fetchedAt: nowStr,
+    upBps: Math.round(totalUp),
+    downBps: Math.round(totalDown),
+    devices: devicesLive,
+    connections: connViews.sort((a, b) => b.upBps + b.downBps - (a.upBps + a.downBps)),
+  };
+  s.snapshot = snapshot;
+  s.lastPollAt = nowStr;
+  s.lastOkAt = nowStr;
+  s.lastPollError = null;
+
+  // Remember current counters for the next delta (per server).
+  for (const c of conns) {
+    s.prev.set(c.id, { up: c.upload, down: c.download, seen: nowStr });
+  }
+  return snapshot;
+}
+
+/** Record a poll failure (tunnel down, Clash API unreachable...). */
+export function recordPollError(serverId: string, error: string): void {
+  const s = getPollState(serverId);
+  s.lastPollError = error;
+  s.lastPollAt = nowIso();
+}
+
+/** In-memory live snapshot (may be null before the first successful poll). */
+export function liveSnapshot(serverId: string): ServerLiveSnapshot | null {
+  return pollers.get(serverId)?.snapshot ?? null;
+}
+
+export function pollStatus(serverId: string): { lastPollAt: string | null; lastOkAt: string | null; lastPollError: string | null } {
+  const s = pollers.get(serverId);
+  return {
+    lastPollAt: s?.lastPollAt ?? null,
+    lastOkAt: s?.lastOkAt ?? null,
+    lastPollError: s?.lastPollError ?? null,
+  };
+}
+
+export type ConnectionsFetcher = (serverId: string) => Promise<ClashConnectionsReply | null>;
+
+/**
+ * Poller loop for one server: fetch /connections through the tunnel,
+ * ingest, then re-schedule while the tunnel stays connected.
+ */
+export function startPoller(
+  serverId: string,
+  intervalMs: number,
+  fetcher: ConnectionsFetcher,
+): void {
+  if (pollerTimers.has(serverId)) return;
+  const tick = async () => {
+    pollerTimers.delete(serverId);
+    const st = tunnelState(serverId);
+    if (!st || st.status !== "connected") {
+      // tunnel down: keep the loop alive so it resumes when the tunnel does
+      schedule(serverId, intervalMs, tick);
+      return;
+    }
+    try {
+      const reply = await fetcher(serverId);
+      if (reply) {
+        ingestConnections(serverId, reply);
+        ingestHooks.get(serverId)?.(serverId);
+      }
+    } catch (e) {
+      recordPollError(serverId, (e as Error).message);
+    }
+    schedule(serverId, intervalMs, tick);
+  };
+  const schedule = (sid: string, ms: number, fn: () => void) => {
+    const timer = setTimeout(fn, ms);
+    pollerTimers.set(sid, timer);
+  };
+  pollerTimers.set(serverId, setTimeout(tick, 0));
+}
+
+const pollerTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function stopPoller(serverId: string): void {
+  const timer = pollerTimers.get(serverId);
+  if (timer) {
+    clearTimeout(timer);
+    pollerTimers.delete(serverId);
+  }
+  pollers.delete(serverId);
+  inflight.delete(serverId);
+}
+
+export { inflight };

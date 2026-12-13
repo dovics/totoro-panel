@@ -1,0 +1,598 @@
+export type Server = {
+  id: string;
+  name: string;
+  type: string;
+  publicHost: string;
+  host?: string | null;
+  port?: number | null;
+  username?: string | null;
+  notes?: string | null;
+};
+
+export type Inbound = {
+  id: string;
+  serverId: string;
+  tag: string;
+  type: "vless" | "hysteria2";
+  listen: string;
+  listenPort: number;
+  enabled: boolean;
+  config: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type Membership = {
+  inboundId: string;
+  tag: string;
+  type: string;
+  shareLink: string | null;
+};
+
+export type ProxyUser = {
+  id: string;
+  username: string;
+  note: string | null;
+  enabled: boolean;
+  quotaBytes: number;
+  quotaReset: string;
+  expiresAt: string | null;
+  expired: boolean;
+  memberships: Membership[];
+  createdAt: string;
+};
+
+export type ConfigState = {
+  serverId: string;
+  appliedAt: string | null;
+  status: "ok" | "failed" | null;
+  lastError: string | null;
+  runtime: { running: boolean; pid?: number; startedAt?: string; lastError?: string };
+};
+
+export type RemoteOutput = {
+  name: string;
+  command: string;
+  stdout: string;
+  stderr: string;
+  code: number;
+};
+
+export type RemoteStatus = {
+  reachable: boolean;
+  error?: string;
+  system?: { kernel: string; memory: string; cpu: string };
+  singbox?: {
+    installed: boolean;
+    version: string | null;
+    serviceActive: boolean;
+    serviceEnabled: boolean;
+    configExists: boolean;
+    configMtime: string | null;
+  };
+};
+
+// ---- live monitoring (M3-1) --------------------------------------------------
+
+export type TunnelState = {
+  serverId: string;
+  localPort: number | null;
+  status: "connected" | "connecting" | "reconnecting" | "error";
+  lastConnectedAt: string | null;
+  lastError: string | null;
+};
+
+export type LogEntry = {
+  ts: string;
+  level: string;
+  proxy: string;
+  payload: string;
+};
+
+export type StoredLog = LogEntry & { id: number };
+
+export type LogPage = {
+  items: StoredLog[];
+  total: number;
+  hasMore: boolean;
+  nextBeforeId: number | null;
+};
+
+export type CollectorState = {
+  serverId: string;
+  running: boolean;
+  status: "idle" | "connecting" | "connected" | "error";
+  level: string;
+  linesReceived: number;
+  lastError: string | null;
+  startedAt: string | null;
+  lastLineAt: string | null;
+};
+
+export type LogStatusReply = {
+  serverId: string;
+  collector: CollectorState | null;
+  store: { rows: number; files: Array<{ file: string; day: string; bytes: number }> };
+  wsClients: number;
+};
+
+export type LogFilesReply = {
+  serverId: string;
+  activeFile: string;
+  rows: number;
+  files: Array<{ file: string; day: string; bytes: number }>;
+};
+
+export type LiveDevice = {
+  ip: string;
+  online: boolean;
+  lastSeen: string | null;
+  activeConns: number;
+  upBps: number;
+  downBps: number;
+};
+
+export type LiveConnection = {
+  id: string;
+  source: string;
+  dest: string;
+  network: string;
+  inboundTag: string;
+  chains: string[];
+  upBps: number;
+  downBps: number;
+  upTotal: number;
+  downTotal: number;
+  start: string;
+};
+
+export type LiveSnapshot = {
+  serverId: string;
+  fetchedAt: string;
+  upBps: number;
+  downBps: number;
+  devices: LiveDevice[];
+  connections: LiveConnection[];
+};
+
+export type LiveConnectionsReply = {
+  serverId: string;
+  tunnel: TunnelState | null;
+  poll: { lastPollAt: string | null; lastOkAt: string | null; lastPollError: string | null };
+  snapshot: LiveSnapshot | null;
+};
+
+export type DeviceRow = {
+  id: string;
+  serverId: string;
+  ip: string;
+  alias: string | null;
+  notes: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  online: boolean;
+  activeConns: number;
+  upBps: number;
+  downBps: number;
+};
+
+export type DashboardLiveRow = {
+  serverId: string;
+  name: string;
+  type: string;
+  tunnelStatus: string | null;
+  monitoring: boolean;
+  upBps: number;
+  downBps: number;
+  activeConns: number;
+  onlineDevices: number;
+};
+
+export type ConfigRevisionMeta = {
+  rev: number;
+  kind: "apply" | "rollback" | "import";
+  summary: string | null;
+  rollbackToRev: number | null;
+  panelUsername: string | null;
+  createdAt: string;
+};
+
+export type ConfigRevisionDetail = ConfigRevisionMeta & {
+  json: unknown;
+};
+
+export type ConfigDiffLine = {
+  kind: "changed" | "added" | "removed";
+  path: string;
+  before?: string;
+  after?: string;
+};
+
+export type ConfigDiffResult = {
+  before: number;
+  after: number;
+  lines: ConfigDiffLine[];
+  unified: string;
+};
+
+export type AuditPage = {
+  items: AuditEntry[];
+  total: number;
+  page: number;
+  limit: number;
+};
+
+// ---- traffic statistics & quota (stage 6, HYPE-87) ---------------------------
+
+export type QuotaUsageInfo = {
+  usedBytes: number;
+  upBytes: number;
+  downBytes: number;
+  quotaBytes: number;
+  periodStart: string;
+  periodEnd: string;
+  exceeded: boolean;
+};
+
+export type TrafficOverviewRow = {
+  id: string;
+  username: string;
+  enabled: boolean;
+  expired: boolean;
+  quotaBytes: number;
+  quotaReset: string;
+  usedBytes: number;
+  upBytes: number;
+  downBytes: number;
+  recentBytes: number;
+  exceeded: boolean;
+  periodStart: string;
+  periodEnd: string;
+};
+
+export type DailyPoint = { day: string; upBytes: number; downBytes: number };
+export type HourlyPoint = { hourStart: string; upBytes: number; downBytes: number };
+
+export type UserTrafficBundle = {
+  user: {
+    id: string;
+    username: string;
+    enabled: boolean;
+    quotaBytes: number;
+    quotaReset: string;
+    expiresAt: string | null;
+  };
+  usage: QuotaUsageInfo;
+  usageLabel: string;
+  quotaLabel: string | null;
+  daily: DailyPoint[];
+  devices: { id: string; serverId: string; ip: string; alias: string | null; lastSeenAt: string }[];
+};
+
+export type QuotaEventRow = {
+  id: string;
+  userId: string;
+  event: string;
+  reason: string | null;
+  createdAt: string;
+};
+
+export type ServerMetricPoint = {
+  sampledAt: string;
+  cpuPercent: number;
+  load1: number;
+  memTotal: number;
+  memUsed: number;
+  diskTotal: number;
+  diskUsed: number;
+  netRxBps: number;
+  netTxBps: number;
+};
+
+export type ServerMetricsReply = {
+  serverId: string;
+  hours: number;
+  series: ServerMetricPoint[];
+  lastSample: { at: string | null; metrics: Record<string, number> | null };
+};
+
+export type SamplerStatus = {
+  lastRunAt: string | null;
+  lastOkAt: string | null;
+  lastError: string | null;
+};
+
+export type AuditEntry = {
+  id: string;
+  createdAt: string;
+  panelUserId: string | null;
+  panelUsername: string | null;
+  action: string;
+  target: string | null;
+  detail: string | null;
+  ip: string | null;
+};
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { "content-type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const data = await res.json();
+      if (data?.error) msg = data.error;
+    } catch {
+      /* ignore */
+    }
+    if (res.status === 401 && !location.hash.startsWith("#/login")) {
+      location.reload(); // let the shell re-evaluate auth state
+    }
+    throw new ApiError(res.status, msg);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  // auth
+  login: (username: string, password: string) =>
+    req<{ ok: boolean; username: string }>("POST", "/api/auth/login", { username, password }),
+  logout: () => req<{ ok: boolean }>("POST", "/api/auth/logout"),
+  me: () => req<{ authenticated: boolean; username: string | null; needsSetup: boolean }>("GET", "/api/auth/me"),
+  status: () => req<{ needsSetup: boolean; authenticated: boolean }>("GET", "/api/auth/status"),
+  setup: (username: string, password: string) =>
+    req<{ ok: boolean }>("POST", "/api/auth/setup", { username, password }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    req<{ ok: boolean }>("POST", "/api/auth/password", { currentPassword, newPassword }),
+
+  // servers
+  servers: () => req<Server[]>("GET", "/api/servers-config"),
+  createServer: (body: unknown) => req<Server>("POST", "/api/servers-config", body),
+  updateServer: (id: string, body: unknown) => req<Server>("PATCH", `/api/servers-config/${id}`, body),
+  deleteServer: (id: string) => req<{ ok: boolean }>("DELETE", `/api/servers-config/${id}`),
+  sshTest: (id: string) =>
+    req<{ ok: boolean; message?: string }>("POST", `/api/servers-config/${id}/ssh-test`),
+  configState: (id: string) => req<ConfigState>("GET", `/api/servers/${id}/config-state`),
+  apply: (id: string) =>
+    req<{ ok: boolean; warnings: string[] }>("POST", `/api/servers/${id}/apply`),
+  configPreview: (id: string) =>
+    req<{ ok: boolean; json: unknown; warnings: string[] }>(
+      "GET",
+      `/api/servers/${id}/config-preview`,
+    ),
+  startServer: (id: string) => req<{ ok: boolean }>("POST", `/api/servers/${id}/start`),
+  stopServer: (id: string) => req<{ ok: boolean }>("POST", `/api/servers/${id}/stop`),
+
+  // remote servers (SSH, M2b-1)
+  remoteStatus: (id: string) =>
+    req<RemoteStatus>("GET", `/api/servers/${id}/remote-status`),
+  remoteInstall: (id: string) =>
+    req<{ ok: boolean; version: string; outputs: RemoteOutput[] }>(
+      "POST",
+      `/api/servers/${id}/remote-install`,
+    ),
+  remoteApply: (id: string) =>
+    req<{ ok: boolean; warnings: string[]; revision?: number }>(
+      "POST",
+      `/api/servers/${id}/remote-apply`,
+    ),
+  remoteStart: (id: string) =>
+    req<{ ok: boolean }>("POST", `/api/servers/${id}/remote-start`),
+  remoteStop: (id: string) =>
+    req<{ ok: boolean }>("POST", `/api/servers/${id}/remote-stop`),
+  remoteConfig: (id: string) =>
+    req<{ ok: boolean; json: unknown }>("GET", `/api/servers/${id}/remote-config`),
+  remoteBackups: (id: string) =>
+    req<{ file: string; mtime: string }[]>("GET", `/api/servers/${id}/remote-backups`),
+
+  // audit
+  audit: (limit = 100) => req<AuditEntry[]>("GET", `/api/audit?limit=${limit}`),
+  auditQuery: (params: {
+    page?: number;
+    limit?: number;
+    action?: string;
+    from?: string;
+    to?: string;
+    q?: string;
+  }) => {
+    const usp = new URLSearchParams();
+    if (params.page) usp.set("page", String(params.page));
+    if (params.limit) usp.set("limit", String(params.limit));
+    if (params.action) usp.set("action", params.action);
+    if (params.from) usp.set("from", params.from);
+    if (params.to) usp.set("to", params.to);
+    if (params.q) usp.set("q", params.q);
+    return req<AuditPage>("GET", `/api/audit?${usp.toString()}`);
+  },
+  auditActions: () => req<string[]>("GET", "/api/audit/actions"),
+
+  // config revisions / rollback
+  revisions: (serverId: string) =>
+    req<ConfigRevisionMeta[]>("GET", `/api/servers/${serverId}/revisions`),
+  revision: (serverId: string, rev: number) =>
+    req<ConfigRevisionDetail>("GET", `/api/servers/${serverId}/revisions/${rev}`),
+  revisionDiff: (serverId: string, before: number, after: number) =>
+    req<ConfigDiffResult>("POST", `/api/servers/${serverId}/revisions/diff`, { before, after }),
+  revisionReveal: (serverId: string, rev: number) =>
+    req<{ rev: number; json: unknown }>(
+      "POST",
+      `/api/servers/${serverId}/revisions/${rev}/reveal`,
+    ),
+  rollback: (serverId: string, rev: number) =>
+    req<{ ok: boolean; restoredRev: number; warnings: string[] }>(
+      "POST",
+      `/api/servers/${serverId}/revisions/${rev}/rollback`,
+    ),
+
+  // backup export / import
+  exportBackup: () =>
+    req<Record<string, unknown>>("GET", "/api/backup/export"),
+  importBackup: (payload: unknown) =>
+    req<{ ok: boolean; mode: string; revision: number | null; applied: boolean }>(
+      "POST",
+      "/api/backup/import",
+      payload,
+    ),
+
+  // sqlite snapshot backups (stage 9)
+  dbBackupStatus: () =>
+    req<DbBackupStatus>("GET", "/api/backup/db"),
+  dbBackupRun: () =>
+    req<DbBackupResult>("POST", "/api/backup/db/run"),
+  dbBackupDelete: (file: string) =>
+    req<{ ok: boolean }>("DELETE", `/api/backup/db/${encodeURIComponent(file)}`),
+
+  // live monitoring (M3-1)
+  tunnelEnsure: (id: string) =>
+    req<{ ok: boolean; state: TunnelState | null }>("POST", `/api/servers/${id}/tunnel/ensure`),
+  tunnelStop: (id: string) =>
+    req<{ ok: boolean }>("POST", `/api/servers/${id}/tunnel/stop`),
+  tunnels: () =>
+    req<{ tunnels: TunnelState[] }>("GET", `/api/tunnels`),
+  liveConnections: (id: string) =>
+    req<LiveConnectionsReply>("GET", `/api/servers/${id}/live-connections`),
+  devices: (serverId?: string) =>
+    req<{ devices: DeviceRow[] }>(
+      "GET",
+      `/api/devices${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ""}`,
+    ),
+  updateDevice: (id: string, body: { alias?: string | null; notes?: string | null }) =>
+    req<{ ok: boolean; device: DeviceRow }>("PATCH", `/api/devices/${id}`, body),
+  deleteDevice: (id: string) => req<{ ok: boolean }>("DELETE", `/api/devices/${id}`),
+  killConnection: (serverId: string, connId: string) =>
+    req<{ ok: boolean }>("DELETE", `/api/servers/${serverId}/clash/connections/${connId}`),
+  dashboardLive: () =>
+    req<{ servers: DashboardLiveRow[]; fetchedAt: string }>("GET", `/api/dashboard-live`),
+
+  // inbounds (consumed by M2a-2 pages)
+  inbounds: (serverId: string) =>
+    req<Inbound[]>("GET", `/api/inbounds?serverId=${encodeURIComponent(serverId)}`),
+  createInbound: (body: unknown) => req<Inbound>("POST", "/api/inbounds", body),
+  updateInbound: (id: string, body: unknown) => req<Inbound>("PATCH", `/api/inbounds/${id}`, body),
+  deleteInbound: (id: string) => req<{ ok: boolean }>("DELETE", `/api/inbounds/${id}`),
+
+  // users (consumed by M2a-2 pages)
+  users: (serverId: string) =>
+    req<ProxyUser[]>("GET", `/api/users?serverId=${encodeURIComponent(serverId)}`),
+  createUser: (body: unknown) => req<ProxyUser>("POST", "/api/users", body),
+  updateUser: (id: string, body: unknown) => req<ProxyUser>("PATCH", `/api/users/${id}`, body),
+  deleteUser: (id: string) => req<{ ok: boolean }>("DELETE", `/api/users/${id}`),
+  userShare: (id: string) =>
+    req<{ inboundId: string; tag: string; shareLink: string }[]>("GET", `/api/users/${id}/share`),
+  setUserInbounds: (id: string, inboundIds: string[]) =>
+    req<{ ok: boolean }>("PUT", `/api/users/${id}/inbounds`, { inboundIds }),
+  rotate: (userId: string, inboundId: string) =>
+    req<{ ok: boolean }>("POST", `/api/users/${userId}/rotate/${inboundId}`),
+
+  // traffic stats & quota (stage 6)
+  trafficOverview: () =>
+    req<{ users: TrafficOverviewRow[]; fetchedAt: string }>("GET", `/api/traffic/overview`),
+  trafficSummary: (days: number) =>
+    req<{ days: number; series: DailyPoint[] }>("GET", `/api/traffic/summary?days=${days}`),
+  trafficDaily: (userId: string, days: number) =>
+    req<{ userId: string; days: number; series: DailyPoint[] }>(
+      "GET",
+      `/api/traffic/daily?userId=${encodeURIComponent(userId)}&days=${days}`,
+    ),
+  trafficHourly: (userId: string, hours: number) =>
+    req<{ userId: string; hours: number; series: HourlyPoint[] }>(
+      "GET",
+      `/api/traffic/hourly?userId=${encodeURIComponent(userId)}&hours=${hours}`,
+    ),
+  userTraffic: (id: string) =>
+    req<UserTrafficBundle>("GET", `/api/users/${id}/traffic`),
+  unblockUser: (id: string) =>
+    req<{ ok: boolean }>("POST", `/api/users/${id}/unblock`),
+  quotaHistory: (id: string) =>
+    req<{ events: QuotaEventRow[] }>("GET", `/api/users/${id}/quota-history`),
+  quotaEnforce: () =>
+    req<{ ok: boolean; checked: number; disabled: string[]; errors: string[] }>(
+      "POST",
+      `/api/quota/enforce`,
+    ),
+  serverMetrics: (id: string, hours: number) =>
+    req<ServerMetricsReply>("GET", `/api/servers/${id}/metrics?hours=${hours}`),
+  statsStatus: (id: string) =>
+    req<{ serverId: string; sampler: SamplerStatus }>("GET", `/api/servers/${id}/stats-status`),
+
+  // logs (M3-3)
+  logStatus: (serverId: string) =>
+    req<LogStatusReply>("GET", `/api/logs/status?serverId=${encodeURIComponent(serverId)}`),
+  logHistory: (
+    serverId: string,
+    opts?: { level?: string[]; q?: string; from?: string; to?: string; limit?: number },
+  ) => {
+    const p = new URLSearchParams({ serverId });
+    if (opts?.level?.length) p.set("level", opts.level.join(","));
+    if (opts?.q) p.set("q", opts.q);
+    if (opts?.from) p.set("from", opts.from);
+    if (opts?.to) p.set("to", opts.to);
+    if (opts?.limit) p.set("limit", String(opts.limit));
+    return req<LogPage>("GET", `/api/logs/history?${p.toString()}`);
+  },
+  logPage: (
+    serverId: string,
+    opts?: { beforeId?: number; level?: string[]; q?: string; from?: string; to?: string; limit?: number },
+  ) => {
+    const p = new URLSearchParams({ serverId });
+    if (opts?.beforeId) p.set("beforeId", String(opts.beforeId));
+    if (opts?.level?.length) p.set("level", opts.level.join(","));
+    if (opts?.q) p.set("q", opts.q);
+    if (opts?.from) p.set("from", opts.from);
+    if (opts?.to) p.set("to", opts.to);
+    if (opts?.limit) p.set("limit", String(opts.limit));
+    return req<LogPage>("GET", `/api/logs?${p.toString()}`);
+  },
+  logFiles: (serverId: string) =>
+    req<LogFilesReply>("GET", `/api/logs/files?serverId=${encodeURIComponent(serverId)}`),
+  logPrune: () => req<{ ok: boolean; rows: number; files: number }>("POST", "/api/logs/prune"),
+  logLevel: (id: string) =>
+    req<{ serverId: string; level: string; collector: CollectorState | null }>(
+      "GET",
+      `/api/servers/${id}/log-level`,
+    ),
+  setLogLevel: (id: string, level: string) =>
+    req<{ ok: boolean; level?: string; changed?: boolean; applied?: boolean; error?: string }>(
+      "PUT",
+      `/api/servers/${id}/log-level`,
+      { level },
+    ),
+  logCollectorStart: (id: string) =>
+    req<{ ok: boolean; collector: CollectorState }>(
+      "POST",
+      `/api/servers/${id}/log-collector/start`,
+    ),
+  logCollectorStop: (id: string) =>
+    req<{ ok: boolean; collector: CollectorState | null }>(
+      "POST",
+      `/api/servers/${id}/log-collector/stop`,
+    ),
+};
+
+// ---- sqlite snapshot backups (stage 9) ----
+export type DbBackupFile = {
+  file: string;
+  bytes: number;
+  mtime: string;
+};
+export type DbBackupStatus = {
+  enabled: boolean;
+  keep: number;
+  lastResult: { ok: boolean; file?: string; bytes?: number; error?: string; finishedAt: string } | null;
+  files: DbBackupFile[];
+};
+export type DbBackupResult = {
+  ok: boolean;
+  file?: string;
+  bytes?: number;
+  error?: string;
+  finishedAt: string;
+};

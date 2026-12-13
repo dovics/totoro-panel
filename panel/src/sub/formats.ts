@@ -1,0 +1,403 @@
+import type { Inbound } from "../db/schema";
+
+/**
+ * Subscription output formats (stage 8, HYPE-89).
+ *
+ * One subscription endpoint, three formats chosen by ?target=:
+ *  - clash    → Clash Meta / Mihomo YAML (proxies + proxy-groups)
+ *  - singbox  → sing-box client JSON (outbounds + route)
+ *  - v2ray    → base64(v2ray share URIs) for v2rayNG & friends
+ *
+ * The payload always reflects the user's *currently usable* state:
+ * enabled inbounds they are a member of, while the user itself is
+ * enabled and not expired. A disabled/expired user yields an empty
+ * node list so clients stop proxying.
+ */
+
+export const SUB_FORMATS = ["clash", "singbox", "v2ray"] as const;
+export type SubFormat = (typeof SUB_FORMATS)[number];
+
+export function parseFormat(raw: string | undefined): SubFormat {
+  const v = (raw ?? "clash").toLowerCase();
+  return (SUB_FORMATS as readonly string[]).includes(v) ? (v as SubFormat) : "clash";
+}
+
+type VlessConfig = {
+  realityPrivateKey?: string;
+  realityPublicKey?: string;
+  serverName?: string;
+  shortIds?: string[];
+};
+type Hysteria2Config = {
+  masquerade?: string;
+  obfsPassword?: string;
+  upMbps?: number;
+  downMbps?: number;
+};
+type Credential = { uuid?: string; password?: string };
+
+export type SubNodeInput = {
+  inbound: Inbound;
+  /** decrypted credential for this user x inbound */
+  credential: Credential;
+  host: string;
+  /** owner username (subscription's user) — used for node naming */
+  username: string;
+};
+
+export type UserInfo = {
+  username: string;
+  /** upload+download used in the current quota period */
+  usedBytes: number;
+  quotaBytes: number;
+  expiresAt: string | null;
+};
+
+export type SubPayload = {
+  nodes: SubNodeInput[];
+  user: UserInfo;
+};
+
+/**
+ * Resolve the public base URL for subscription links. TOTORO_PUBLIC_URL
+ * wins (set it when the panel is reachable via a LAN IP / domain); falls
+ * back to the incoming request's Host header, then localhost.
+ */
+export function subBaseHost(headerHost: string | undefined): string {
+  const configured = process.env.TOTORO_PUBLIC_URL?.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  if (configured) return configured;
+  return headerHost || "127.0.0.1:5800";
+}
+
+// ---------- traffic / expiry headers ---------------------------------------
+
+/**
+ * Subscription userinfo header values. total=0 means unlimited — Clash
+ * clients then hide the quota bar instead of showing "0 B used".
+ */
+export function subUserInfo(user: UserInfo): Record<string, number> {
+  const upload = Math.max(0, Math.floor(user.usedBytes / 2));
+  return {
+    upload,
+    download: Math.max(0, user.usedBytes - upload),
+    total: user.quotaBytes,
+    expire: user.expiresAt ? Math.floor(new Date(user.expiresAt).getTime() / 1000) : 0,
+  };
+}
+
+export function userInfoHeaderValue(user: UserInfo): string {
+  const info = subUserInfo(user);
+  return `upload=${info.upload}&download=${info.download}&total=${info.total}&expire=${info.expire}`;
+}
+
+// ---------- node naming ------------------------------------------------------
+
+/** Stable, human-readable node name: "<inbound tag>-<username>". */
+function nodeName(inb: Inbound, username: string): string {
+  return `${inb.tag}-${username}`;
+}
+
+// ---------- v2ray share URIs --------------------------------------------------
+
+/** vless:// / hysteria2:// URI, same syntax as the per-inbound share links. */
+export function v2rayUri(node: SubNodeInput): string | null {
+  const { inbound: inb, credential, host, username } = node;
+  const frag = encodeURIComponent(nodeName(inb, username));
+  if (inb.type === "vless") {
+    if (!credential.uuid) return null;
+    const cfg = (inb.config ?? {}) as VlessConfig;
+    const params = new URLSearchParams();
+    params.set("type", "tcp");
+    params.set("security", "reality");
+    params.set("encryption", "none");
+    params.set("flow", "xtls-rprx-vision");
+    params.set("sni", cfg.serverName || "www.microsoft.com");
+    if (cfg.realityPublicKey) params.set("pbk", cfg.realityPublicKey);
+    const shortId = cfg.shortIds?.[0] ?? "";
+    if (shortId) params.set("sid", shortId);
+    params.set("fp", "chrome");
+    return `vless://${credential.uuid}@${host}:${inb.listenPort}?${params.toString()}#${frag}`;
+  }
+  if (inb.type === "hysteria2") {
+    if (!credential.password) return null;
+    const cfg = (inb.config ?? {}) as Hysteria2Config;
+    const params = new URLSearchParams();
+    // self-signed cert by default; clients default to insecure=1
+    params.set("insecure", "1");
+    if (cfg.masquerade) params.set("sni", cfg.masquerade);
+    if (cfg.obfsPassword) {
+      params.set("obfs", "salamander");
+      params.set("obfs-password", cfg.obfsPassword);
+    }
+    return `hysteria2://${credential.password}@${host}:${inb.listenPort}/?${params.toString()}#${frag}`;
+  }
+  return null;
+}
+
+/** base64(URIs joined by \n) — the v2rayNG / Shadowrocket "subscription" flavor. */
+export function renderV2ray(payload: SubPayload): { body: string; contentType: string } {
+  const uris = payload.nodes
+    .map((n) => v2rayUri(n))
+    .filter((u): u is string => !!u);
+  const body = Buffer.from(uris.join("\n"), "utf8").toString("base64");
+  return { body, contentType: "text/plain; charset=utf-8" };
+}
+
+// ---------- Clash Meta YAML ---------------------------------------------------
+
+function yamlScalar(v: unknown): string {
+  if (typeof v === "string") {
+    if (/^[A-Za-z0-9_./:-]+$/.test(v)) return v;
+    return JSON.stringify(v);
+  }
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (v === null || v === undefined) return '""';
+  return JSON.stringify(v);
+}
+
+function yamlListIndent(key: string, items: unknown[], indent: string): string[] {
+  return [`${indent}${yamlScalar(key)}:`, ...items.map((i) => `${indent}  - ${yamlScalar(i)}`)];
+}
+
+/** One proxy entry in Clash Meta YAML for a given node. */
+export function clashProxyBlock(node: SubNodeInput): Record<string, unknown> | null {
+  const { inbound: inb, credential, host, username } = node;
+  const name = nodeName(inb, username);
+  if (inb.type === "vless") {
+    if (!credential.uuid) return null;
+    const cfg = (inb.config ?? {}) as VlessConfig;
+    const proxy: Record<string, unknown> = {
+      name,
+      type: "vless",
+      server: host,
+      port: inb.listenPort,
+      uuid: credential.uuid,
+      udp: true,
+      flow: "xtls-rprx-vision",
+      tls: true,
+      servername: cfg.serverName || "www.microsoft.com",
+      "client-fingerprint": "chrome",
+      reality: {
+        enabled: true,
+        "public-key": cfg.realityPublicKey ?? "",
+        "short-id": cfg.shortIds?.[0] ?? "",
+      },
+      network: "tcp",
+    };
+    return proxy;
+  }
+  if (inb.type === "hysteria2") {
+    if (!credential.password) return null;
+    const cfg = (inb.config ?? {}) as Hysteria2Config;
+    const proxy: Record<string, unknown> = {
+      name,
+      type: "hysteria2",
+      server: host,
+      port: inb.listenPort,
+      password: credential.password,
+      "skip-cert-verify": true,
+    };
+    if (cfg.masquerade) proxy.sn = cfg.masquerade;
+    if (cfg.obfsPassword) {
+      proxy.obfs = "salamander";
+      proxy["obfs-password"] = cfg.obfsPassword;
+    }
+    if (cfg.upMbps) proxy.up = cfg.upMbps;
+    if (cfg.downMbps) proxy.down = cfg.downMbps;
+    return proxy;
+  }
+  return null;
+}
+
+/** Emit one proxy as Clash Meta YAML text (a `proxies:` list item). */
+function clashProxyYaml(proxy: Record<string, unknown>): string[] {
+  const lines: string[] = [];
+  let first = true;
+  for (const [key, value] of Object.entries(proxy)) {
+    const prefix = first ? "  - " : "    ";
+    first = false;
+    if (Array.isArray(value)) {
+      lines.push(...yamlListIndent(key, value, `  ${prefix}`));
+    } else if (value !== null && typeof value === "object") {
+      lines.push(`${prefix}${yamlScalar(key)}:`);
+      for (const [k2, v2] of Object.entries(value as Record<string, unknown>)) {
+        lines.push(`      ${yamlScalar(k2)}: ${yamlScalar(v2)}`);
+      }
+    } else {
+      lines.push(`${prefix}${yamlScalar(key)}: ${yamlScalar(value)}`);
+    }
+  }
+  return lines;
+}
+
+export function renderClash(payload: SubPayload): { body: string; contentType: string } {
+  const proxies = payload.nodes
+    .map((n) => clashProxyBlock(n))
+    .filter((p): p is Record<string, unknown> => !!p);
+  const names = proxies.map((p) => String(p.name));
+
+  const lines: string[] = [
+    `# Totoro Panel subscription for ${payload.user.username}`,
+    `# updated: ${new Date().toISOString()}`,
+    "port: 7890",
+    "socks-port: 7891",
+    "allow-lan: false",
+    "mode: rule",
+    "log-level: info",
+    "unified-delay: true",
+    "external-controller: 127.0.0.1:9097",
+    "proxies:",
+  ];
+  for (const proxy of proxies) lines.push(...clashProxyYaml(proxy));
+
+  const groups: Array<Record<string, unknown>> = [
+    {
+      name: "PROXY",
+      type: "select",
+      proxies: ["自动选择", ...names],
+    },
+    {
+      name: "自动选择",
+      type: "url-test",
+      url: "https://www.gstatic.com/generate_204",
+      interval: 300,
+      tolerance: 50,
+      proxies: names,
+    },
+  ];
+  lines.push("proxy-groups:");
+  for (const g of groups) {
+    lines.push(`  - name: ${yamlScalar(g.name)}`);
+    lines.push(`    type: ${yamlScalar(g.type)}`);
+    if (g.interval) lines.push(`    interval: ${yamlScalar(g.interval)}`);
+    if (g.url) lines.push(`    url: ${yamlScalar(g.url)}`);
+    if (g.proxies) lines.push(...yamlListIndent("proxies", g.proxies as unknown[], "    "));
+  }
+
+  lines.push("rules:");
+  for (const rule of [
+    "GEOIP,LAN,DIRECT",
+    "GEOIP,CN,DIRECT",
+    "MATCH,PROXY",
+  ])
+    lines.push(`  - ${rule}`);
+
+  return { body: lines.join("\n") + "\n", contentType: "text/yaml; charset=utf-8" };
+}
+
+// ---------- sing-box client JSON -----------------------------------------------
+
+export function singboxOutboundBlock(node: SubNodeInput): Record<string, unknown> | null {
+  const { inbound: inb, credential, host } = node;
+  if (inb.type === "vless") {
+    if (!credential.uuid) return null;
+    const cfg = (inb.config ?? {}) as VlessConfig;
+    return {
+      type: "vless",
+      tag: `${inb.tag}-${node.username}`,
+      server: host,
+      server_port: inb.listenPort,
+      uuid: credential.uuid,
+      flow: "xtls-rprx-vision",
+      tls: {
+        enabled: true,
+        server_name: cfg.serverName || "www.microsoft.com",
+        utls: { enabled: true, fingerprint: "chrome" },
+        reality: {
+          enabled: true,
+          public_key: cfg.realityPublicKey ?? "",
+          short_id: cfg.shortIds?.[0] ?? "",
+        },
+      },
+    };
+  }
+  if (inb.type === "hysteria2") {
+    if (!credential.password) return null;
+    const cfg = (inb.config ?? {}) as Hysteria2Config;
+    return {
+      type: "hysteria2",
+      tag: `${inb.tag}-${node.username}`,
+      server: host,
+      server_port: inb.listenPort,
+      password: credential.password,
+      obfs: cfg.obfsPassword ? { type: "salamander", password: cfg.obfsPassword } : undefined,
+      tls: {
+        enabled: true,
+        insecure: true,
+        ...(cfg.masquerade ? { server_name: cfg.masquerade } : {}),
+      },
+    };
+  }
+  return null;
+}
+
+export function renderSingbox(payload: SubPayload): { body: string; contentType: string } {
+  const outbounds: unknown[] = [];
+  const tags: string[] = [];
+  for (const node of payload.nodes) {
+    const outbound = singboxOutboundBlock(node);
+    if (outbound) {
+      outbounds.push(outbound);
+      tags.push(String((outbound as { tag?: string }).tag));
+    }
+  }
+  const config = {
+    log: { level: "info", timestamp: true },
+    dns: {
+      servers: [{ tag: "local", address: "local" }],
+    },
+    inbounds: [
+      { type: "tun", tag: "tun-in", interface_name: "tun0", address: ["172.19.0.1/30"], auto_route: true, strict_route: true },
+    ],
+    outbounds: [
+      { type: "selector", tag: "PROXY", outbounds: ["自动选择", ...tags, "direct"], default: "自动选择" },
+      { type: "urltest", tag: "自动选择", outbounds: tags, url: "https://www.gstatic.com/generate_204", interval: "5m0s" },
+      ...outbounds,
+      { type: "direct", tag: "direct" },
+    ],
+    route: {
+      rules: [
+        { ip_is_private: true, outbound: "direct" },
+        { rule_set: ["geosite-cn"], outbound: "direct" },
+      ],
+      rule_set: [
+        {
+          type: "remote",
+          tag: "geosite-cn",
+          format: "binary",
+          url: "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
+          download_detour: "PROXY",
+        },
+      ],
+      final: "PROXY",
+      auto_detect_interface: true,
+    },
+    experimental: {
+      cache_file: { enabled: true },
+      clash_api: { external_controller: "127.0.0.1:9090" },
+    },
+  };
+  // urltest/selector with empty node lists are invalid — degrade gracefully
+  if (tags.length === 0) {
+    return {
+      body: JSON.stringify(
+        { ...config, outbounds: [{ type: "direct", tag: "direct" }], route: { ...config.route, final: "direct", rule_set: [], rules: [{ ip_is_private: true, outbound: "direct" }] } },
+        null,
+        2,
+      ) + "\n",
+      contentType: "application/json; charset=utf-8",
+    };
+  }
+  return { body: JSON.stringify(config, null, 2) + "\n", contentType: "application/json; charset=utf-8" };
+}
+
+// ---------- dispatcher -----------------------------------------------------------
+
+export function renderSubscription(
+  payload: SubPayload,
+  format: SubFormat,
+): { body: string; contentType: string } {
+  if (format === "singbox") return renderSingbox(payload);
+  if (format === "v2ray") return renderV2ray(payload);
+  return renderClash(payload);
+}

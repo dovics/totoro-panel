@@ -1,0 +1,103 @@
+import { Hono } from "hono";
+import { getDb } from "../db";
+import { configState } from "../db/schema";
+import { eq } from "drizzle-orm";
+import { applyLocal, currentConfig, renderForServer } from "../singbox/apply";
+import { statusLocal, startLocal, stopLocal } from "../singbox/supervisor";
+import { actorFrom, recordAudit } from "../lib/audit";
+
+export function singboxRoutes() {
+  const routes = new Hono();
+
+  // POST /api/servers/:id/apply — render -> check -> write -> restart -> snapshot
+  routes.post("/servers/:id/apply", async (c) => {
+    const serverId = c.req.param("id");
+    const actor = actorFrom(c);
+    try {
+      const result = await applyLocal(serverId, {
+        kind: "apply",
+        summary: "生成并应用配置",
+        actor,
+      });
+      if (!result.ok) {
+        recordAudit({
+          actor,
+          action: "config.apply",
+          target: `server:${serverId}`,
+          detail: `应用失败（${result.stage}）：${result.error}`,
+          ip: c.req.header("x-forwarded-for") ?? null,
+        });
+        return c.json(
+          { ok: false, stage: result.stage, error: result.error, warnings: result.warnings ?? [] },
+          422,
+        );
+      }
+      recordAudit({
+        actor,
+        action: "config.apply",
+        target: `server:${serverId}`,
+        detail: `应用成功${result.revision ? `，快照 r${result.revision}` : ""}${result.warnings.length ? `（警告：${result.warnings.join("；")}）` : ""}`,
+        ip: c.req.header("x-forwarded-for") ?? null,
+      });
+      return c.json({ ok: true, warnings: result.warnings, revision: result.revision });
+    } catch (e) {
+      return c.json({ ok: false, stage: "render", error: (e as Error).message }, 500);
+    }
+  });
+
+  // GET /api/servers/:id/config-state — last apply result + running status
+  routes.get("/servers/:id/config-state", async (c) => {
+    const serverId = c.req.param("id");
+    const db = getDb();
+    const [state] = db.select().from(configState).where(eq(configState.serverId, serverId)).all();
+    return c.json({
+      ...(state ?? { serverId, configJson: null, appliedAt: null, status: null, lastError: null }),
+      runtime: statusLocal(serverId),
+    });
+  });
+
+  // GET /api/servers/:id/config-preview — dry-run render of current DB state
+  routes.get("/servers/:id/config-preview", async (c) => {
+    try {
+      const rendered = renderForServer(c.req.param("id"));
+      return c.json({ ok: true, json: JSON.parse(rendered.json), warnings: rendered.warnings });
+    } catch (e) {
+      return c.json({ ok: false, error: (e as Error).message }, 422);
+    }
+  });
+
+  // GET /api/servers/:id/config — last applied config file content
+  routes.get("/servers/:id/config", (c) => {
+    const json = currentConfig(c.req.param("id"));
+    if (!json) return c.json({ error: "尚未应用过配置" }, 404);
+    return c.json({ ok: true, json: JSON.parse(json) });
+  });
+
+  // POST /api/servers/:id/start | /stop — manual lifecycle (local supervisor)
+  routes.post("/servers/:id/start", async (c) => {
+    const serverId = c.req.param("id");
+    const r = await startLocal(serverId);
+    recordAudit({
+      actor: actorFrom(c),
+      action: "server.start",
+      target: `server:${serverId}`,
+      detail: r.ok ? "sing-box 进程已启动" : `启动失败：${r.error ?? "未知错误"}`,
+      ip: c.req.header("x-forwarded-for") ?? null,
+    });
+    return r.ok ? c.json(r) : c.json(r, 500);
+  });
+  routes.post("/servers/:id/stop", (c) => {
+    const serverId = c.req.param("id");
+    const r = stopLocal(serverId);
+    recordAudit({
+      actor: actorFrom(c),
+      action: "server.stop",
+      target: `server:${serverId}`,
+      detail: "sing-box 进程已停止",
+      ip: c.req.header("x-forwarded-for") ?? null,
+    });
+    return c.json(r);
+  });
+
+  return routes;
+}

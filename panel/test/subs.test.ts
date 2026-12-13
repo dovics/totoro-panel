@@ -1,0 +1,258 @@
+import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import { app, bootstrap } from "../src/index";
+import { getDb } from "../src/db";
+import { users, userInbound, inbounds, servers, subTokens, subAccessLogs } from "../src/db/schema";
+import { eq } from "drizzle-orm";
+import { resetDb } from "./helpers";
+import { buildPayload } from "../src/routes/subs";
+import { renderClash, renderSingbox, renderV2ray, subUserInfo } from "../src/sub/formats";
+
+process.env.TOTORO_MASTER_KEY = "test-sub-key";
+process.env.TOTORO_DATA_DIR = "./.tmp-test-data";
+process.env.TOTORO_ADMIN_PASSWORD = "admin123";
+
+// TOTORO_STATS_MODE=off keeps these tests from spawning the local sing-box.
+// bun test runs every file in ONE process, so this must not leak into other
+// test files (it once made remote-deploy's render assertions fail depending
+// on file execution order). Save + restore around the whole file.
+const savedStatsMode = process.env.TOTORO_STATS_MODE;
+process.env.TOTORO_STATS_MODE = "off";
+const restoreStatsMode = () => {
+  process.env.TOTORO_STATS_MODE = savedStatsMode;
+};
+process.on("exit", restoreStatsMode);
+afterAll(restoreStatsMode);
+
+let cookie = "";
+
+async function api(method: string, path: string, body?: unknown) {
+  const res = await app.request(`http://localhost:5800${path}`, {
+    method,
+    headers: {
+      "content-type": "application/json",
+      ...(cookie ? { cookie } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const setCookie = res.headers.get("set-cookie");
+  if (setCookie) cookie = setCookie.split(";")[0];
+  return res;
+}
+
+let vlessInboundId = "";
+let userId = "";
+
+beforeAll(async () => {
+  resetDb();
+  bootstrap();
+  await api("POST", "/api/auth/login", { username: "admin", password: "admin123" });
+
+  // vless inbound (bypasses the sing-box keypair shellout by direct insert)
+  const db = getDb();
+  db.insert(inbounds)
+    .values({
+      id: "inb-vless-1",
+      serverId: "local",
+      tag: "sg-vless",
+      type: "vless",
+      listenPort: 18443,
+      enabled: true,
+      config: {
+        realityPrivateKey: "k-private-test",
+        realityPublicKey: "k-public-test",
+        serverName: "www.microsoft.com",
+        shortIds: ["abcdef12"],
+      },
+    })
+    .run();
+  vlessInboundId = "inb-vless-1";
+
+  const ures = await api("POST", "/api/users", {
+    username: "alice",
+    inboundIds: [vlessInboundId],
+    quotaBytes: 10 * 1024 ** 3,
+    quotaReset: "monthly",
+  });
+  expect(ures.status).toBe(201);
+  const user = (await ures.json()) as { id: string };
+  userId = user.id;
+});
+
+describe("subscription token management", () => {
+  test("issue token returns subUrl once; list shows hash-only state", async () => {
+    const res = await api("POST", "/api/subs", { userId });
+    expect(res.status).toBe(201);
+    const { token, subUrl } = (await res.json()) as { token: { id: string }; subUrl: string };
+    expect(subUrl).toContain("/sub/totoro_sub_");
+    expect(token.id).toBeTruthy();
+
+    // plaintext must not be recoverable from the list
+    const list = await api("GET", "/api/subs");
+    const body = (await list.json()) as { tokens: Array<{ tokenTail: string }> };
+    expect(body.tokens.length).toBe(1);
+    expect(body.tokens[0].tokenTail.length).toBe(4);
+    expect(JSON.stringify(body)).not.toContain("totoro_sub_");
+
+    // duplicate issue is rejected
+    const dup = await api("POST", "/api/subs", { userId });
+    expect(dup.status).toBe(409);
+  });
+
+  test("public endpoint serves clash yaml by default", async () => {
+    const db = getDb();
+    const [row] = db.select().from(subTokens).where(eq(subTokens.userId, userId)).all();
+    expect(row).toBeTruthy();
+    // rebuild the plaintext from the same issue call is impossible — fetch
+    // via a fresh issued token: rotate returns the new plaintext URL
+    const rot = await api("POST", `/api/subs/${row.id}/rotate`);
+    expect(rot.status).toBe(200);
+    const { subUrl } = (await rot.json()) as { subUrl: string };
+    const path = subUrl.replace(/^https?:\/\/[^/]+/, "");
+
+    const res = await app.request(`http://localhost:5800${path}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/yaml");
+    expect(res.headers.get("subscription-userinfo")).toContain("total=");
+    const yaml = await res.text();
+    expect(yaml).toContain("proxies:");
+    expect(yaml).toContain("type: vless");
+    expect(yaml).toContain("sg-vless-alice");
+    expect(yaml).toContain("k-public-test");
+
+    // access log recorded
+    const logs = await api("GET", "/api/subs/access-logs");
+    const body = (await logs.json()) as { items: Array<{ outcome: string; username: string | null }> };
+    expect(body.items.length).toBeGreaterThan(0);
+    expect(body.items[0].outcome).toBe("ok");
+  });
+
+  test("three formats are all served", async () => {
+    const db = getDb();
+    const [row] = db.select().from(subTokens).where(eq(subTokens.userId, userId)).all();
+    // rotate to obtain plaintext
+    const rot = await api("POST", `/api/subs/${row.id}/rotate`);
+    const { subUrl } = (await rot.json()) as { subUrl: string };
+    const base = subUrl.split("?")[0].replace(/^https?:\/\/[^/]+/, "");
+
+    const sb = await app.request(`http://localhost:5800${base}?target=singbox`);
+    expect(sb.status).toBe(200);
+    expect(sb.headers.get("content-type")).toContain("application/json");
+    const sbJson = (await sb.json()) as { outbounds: Array<{ type: string; tag?: string }> };
+    expect(sbJson.outbounds.some((o) => o.type === "vless")).toBe(true);
+
+    const v2 = await app.request(`http://localhost:5800${base}?target=v2ray`);
+    expect(v2.status).toBe(200);
+    const b64 = await v2.text();
+    const decoded = Buffer.from(b64, "base64").toString("utf8");
+    expect(decoded).toMatch(/^vless:\/\//);
+  });
+
+  test("disabled user → empty node list; disabled inbound disappears", async () => {
+    const db = getDb();
+    // disable user
+    await api("PATCH", `/api/users/${userId}`, { enabled: false });
+    const payload = buildPayload(db.select().from(users).where(eq(users.id, userId)).all()[0]);
+    expect(payload.nodes.length).toBe(0);
+    const emptyClash = renderClash(payload);
+    expect(emptyClash.body).not.toContain("type: vless");
+    const emptyV2 = renderV2ray(payload);
+    expect(Buffer.from(emptyV2.body, "base64").toString("utf8")).toBe("");
+
+    // re-enable user, disable inbound instead
+    await api("PATCH", `/api/users/${userId}`, { enabled: true });
+    db.update(inbounds).set({ enabled: false }).where(eq(inbounds.id, vlessInboundId)).run();
+    const payload2 = buildPayload(db.select().from(users).where(eq(users.id, userId)).all()[0]);
+    expect(payload2.nodes.length).toBe(0);
+    db.update(inbounds).set({ enabled: true }).where(eq(inbounds.id, vlessInboundId)).run();
+  });
+
+  test("invalid tokens → 404 + access log", async () => {
+    const bad = await app.request("http://localhost:5800/sub/totoro_sub_doesnotexist123456");
+    expect(bad.status).toBe(404);
+    // path traversal is normalized away by the URL layer and never reaches
+    // the route — it must not 500 or leak anything
+    const traversal = await app.request("http://localhost:5800/sub/totoro_sub_%2E%2E%2Fetc");
+    expect([404]).toContain(traversal.status);
+  });
+
+  test("expired user → empty node list", async () => {
+    const db = getDb();
+    const past = new Date(Date.now() - 86_400_000).toISOString();
+    await api("PATCH", `/api/users/${userId}`, { expiresAt: past });
+    const payload = buildPayload(db.select().from(users).where(eq(users.id, userId)).all()[0]);
+    expect(payload.nodes.length).toBe(0);
+    await api("PATCH", `/api/users/${userId}`, { expiresAt: null });
+  });
+
+  test("userinfo header reflects quota + expiry", () => {
+    const info = subUserInfo({ username: "x", usedBytes: 1000, quotaBytes: 2000, expiresAt: "2030-01-01T00:00:00Z" });
+    expect(info.total).toBe(2000);
+    expect(info.upload + info.download).toBe(1000);
+    expect(info.expire).toBe(Math.floor(new Date("2030-01-01T00:00:00Z").getTime() / 1000));
+  });
+
+  test("revoke token → endpoint 404s", async () => {
+    const db = getDb();
+    const [row] = db.select().from(subTokens).where(eq(subTokens.userId, userId)).all();
+    const del = await api("DELETE", `/api/subs/${row.id}`);
+    expect(del.status).toBe(200);
+    // need plaintext to confirm 404 — old plaintext is unknown; issue+rotate+delete
+    const re = await api("POST", "/api/subs", { userId });
+    expect(re.status).toBe(201);
+    const { token } = (await re.json()) as { token: { id: string } };
+    const rot = await api("POST", `/api/subs/${token.id}/rotate`);
+    const { subUrl } = (await rot.json()) as { subUrl: string };
+    const path = subUrl.replace(/^https?:\/\/[^/]+/, "");
+    await api("DELETE", `/api/subs/${token.id}`);
+    const res = await app.request(`http://localhost:5800${path}`);
+    expect(res.status).toBe(404);
+  });
+
+  test("subscription endpoints require panel auth", async () => {
+    const saved = cookie;
+    cookie = "";
+    const res = await app.request("http://localhost:5800/api/subs");
+    expect(res.status).toBe(401);
+    cookie = saved;
+  });
+});
+
+describe("subscription formats unit", () => {
+  const inbound = {
+    id: "i1",
+    serverId: "local",
+    tag: "sg-vless",
+    type: "vless",
+    listen: "::",
+    listenPort: 443,
+    enabled: true,
+    config: { realityPublicKey: "pbk-test", serverName: "www.microsoft.com", shortIds: ["abcd"] },
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  } as const;
+  const node = { inbound, credential: { uuid: "u-1234" }, host: "example.com", username: "alice" };
+  const user = { username: "alice", usedBytes: 123, quotaBytes: 456, expiresAt: null };
+
+  test("clash yaml is well-formed enough to parse", () => {
+    const { body } = renderClash({ nodes: [node], user });
+    // minimal YAML sanity: proxies list + reality keys
+    expect(body).toContain("- name: sg-vless-alice");
+    expect(body).toContain("public-key: pbk-test");
+    expect(body).toContain("short-id: abcd");
+  });
+
+  test("singbox json parses and has selector", () => {
+    const { body } = renderSingbox({ nodes: [node], user });
+    const parsed = JSON.parse(body);
+    const types = parsed.outbounds.map((o: { type: string }) => o.type);
+    expect(types).toContain("selector");
+    expect(types).toContain("urltest");
+    expect(types).toContain("vless");
+  });
+
+  test("v2ray base64 decodes to URI list", () => {
+    const { body } = renderV2ray({ nodes: [node], user });
+    const decoded = Buffer.from(body, "base64").toString("utf8");
+    expect(decoded).toBe("vless://u-1234@example.com:443?type=tcp&security=reality&encryption=none&flow=xtls-rprx-vision&sni=www.microsoft.com&pbk=pbk-test&sid=abcd&fp=chrome#sg-vless-alice");
+  });
+});
