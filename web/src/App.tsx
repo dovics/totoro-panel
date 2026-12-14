@@ -4,6 +4,7 @@ import ErrorBoundary from "./ErrorBoundary";
 import LoginPage from "./pages/Login";
 import DashboardPage from "./pages/Dashboard";
 import ServersPage from "./pages/Servers";
+import ServerDetail from "./pages/ServerDetail";
 import NodesPage from "./pages/Nodes";
 import UsersPage from "./pages/Users";
 import SubsPage from "./pages/Subs";
@@ -21,6 +22,7 @@ import SettingsPage from "./pages/Settings";
 type Route =
   | "dashboard"
   | "servers"
+  | "server-detail"
   | "egress"
   | "live-connections"
   | "devices"
@@ -53,14 +55,22 @@ const NAV: { key: Route; label: string; icon: string; phase?: string }[] = [
 
 function currentRoute(): Route {
   const h = location.hash.replace("#/", "");
+  if (h.startsWith("servers/")) return "server-detail";
   if ((NAV as { key: string }[]).some((n) => n.key === h)) return h as Route;
   return "dashboard";
+}
+
+/** Extract the :id suffix of a #/servers/<id> hash, if present. */
+function currentServerId(): string {
+  const h = location.hash.replace("#/", "");
+  return h.startsWith("servers/") ? decodeURIComponent(h.slice("servers/".length)) : "";
 }
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [username, setUsername] = useState<string | null>(null);
   const [route, setRoute] = useState<Route>(currentRoute());
+  const [serverId, setServerId] = useState<string>(currentServerId());
   const [servers, setServers] = useState<{ id: string; name: string; type: string }[]>([]);
 
   const refreshAuth = useCallback(async () => {
@@ -87,6 +97,7 @@ export default function App() {
   useEffect(() => {
     const onHash = () => {
       setRoute(currentRoute());
+      setServerId(currentServerId());
       // A 401 anywhere redirects to #/login (see api.ts). Re-evaluate the
       // session so the shell swaps to the login view; this also catches
       // sessions that expire while the user is browsing. Setting the same
@@ -160,6 +171,7 @@ export default function App() {
         <ErrorBoundary>
           {route === "dashboard" && <DashboardPage />}
           {route === "servers" && <ServersPage />}
+          {route === "server-detail" && serverId && <ServerDetail serverId={serverId} />}
           {route === "egress" && <EgressPage />}
           {route === "live-connections" && <LiveConnectionsPage servers={servers} />}
           {route === "devices" && <DevicesPage servers={servers} />}
