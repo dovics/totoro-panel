@@ -90,7 +90,9 @@ export default function SubsPage() {
   const [message, setMessage] = useState("");
   const [copied, setCopied] = useState("");
   const [qrTokenId, setQrTokenId] = useState<string | null>(null);
+  const [qrMode, setQrMode] = useState<"singbox" | "url">("singbox");
   const [qrUrl, setQrUrl] = useState("");
+  const [qrError, setQrError] = useState("");
 
   // profile editor state
   const [editingId, setEditingId] = useState<string | null>(null); // null = new
@@ -294,21 +296,42 @@ export default function SubsPage() {
     setTimeout(() => setCopied(""), 1500);
   };
 
-  const showQr = async (t: SubTokenRow) => {
+  const fetchQr = async (t: SubTokenRow, mode: "singbox" | "url"): Promise<string | null> => {
     // the QR endpoint needs the plaintext token; if it is gone (restart),
     // tell the user to rotate instead of showing a broken image
-    try {
-      const res = await fetch(`/api/subs/${t.id}/qr`);
-      if (res.status === 404) {
-        setError("明文链接已不可用（面板重启后丢失），请重置 token 后再扫码");
-        return;
-      }
-      const blob = await res.blob();
-      setQrUrl(URL.createObjectURL(blob));
-      setQrTokenId(t.id);
-    } catch (e) {
-      setError((e as Error).message);
+    const res = await fetch(`/api/subs/${t.id}/qr?mode=${mode}`);
+    if (res.status === 404) {
+      setError("明文链接已不可用（面板重启后丢失），请重置 token 后再扫码");
+      return null;
     }
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      setQrError(body?.error ?? `二维码生成失败（${res.status}）`);
+      return null;
+    }
+    return URL.createObjectURL(await res.blob());
+  };
+
+  const showQr = async (t: SubTokenRow) => {
+    const blobUrl = await fetchQr(t, "singbox");
+    if (!blobUrl) return;
+    setQrUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return blobUrl;
+    });
+    setQrMode("singbox");
+    setQrTokenId(t.id);
+  };
+
+  const switchQrMode = async (t: SubTokenRow, mode: "singbox" | "url") => {
+    if (mode === qrMode) return;
+    const blobUrl = await fetchQr(t, mode);
+    if (!blobUrl) return;
+    setQrUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return blobUrl;
+    });
+    setQrMode(mode);
   };
 
   return (
@@ -600,8 +623,36 @@ export default function SubsPage() {
         >
           <div className="card space-y-3 text-center" onClick={(e) => e.stopPropagation()}>
             <div className="font-medium">扫码导入订阅</div>
-            {qrUrl && <img src={qrUrl} alt="订阅二维码" className="mx-auto size-64 rounded-lg bg-white p-2" />}
-            <div className="text-xs text-zinc-500">用手机客户端（Shadowrocket / SFI / v2rayNG 等）扫码即可导入</div>
+            {(() => {
+              const t = tokens.find((x) => x.id === qrTokenId);
+              if (!t) return null;
+              return (
+                <div className="flex justify-center gap-2">
+                  <button
+                    className={qrMode === "singbox" ? "btn-primary !py-1 !text-xs" : "btn-ghost !py-1 !text-xs"}
+                    onClick={() => switchQrMode(t, "singbox")}
+                  >
+                    sing-box 导入
+                  </button>
+                  <button
+                    className={qrMode === "url" ? "btn-primary !py-1 !text-xs" : "btn-ghost !py-1 !text-xs"}
+                    onClick={() => switchQrMode(t, "url")}
+                  >
+                    通用订阅链接
+                  </button>
+                </div>
+              );
+            })()}
+            {qrError ? (
+              <div className="text-sm text-red-400">{qrError}</div>
+            ) : (
+              qrUrl && <img src={qrUrl} alt="订阅二维码" className="mx-auto size-64 rounded-lg bg-white p-2" />
+            )}
+            <div className="text-xs text-zinc-500">
+              {qrMode === "singbox"
+                ? "sing-box 官方客户端（SFI/SFM/SFA/Hiddify）选此模式：扫码后自动填入配置名与订阅链接"
+                : "Shadowrocket / Stash / Clash Meta / v2rayNG 等选此模式：扫到的是订阅链接本身"}
+            </div>
           </div>
         </div>
       )}
