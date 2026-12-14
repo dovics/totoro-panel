@@ -136,18 +136,45 @@ export default function DashboardPage() {
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {live.map((s) => {
               const badge = s.tunnelStatus ? TUNNEL_LABEL[s.tunnelStatus] : null;
+              if (s.type !== "ssh") {
+                // HYPE-104: dedicated 本机代理 status card (supervisor truth,
+                // not tunnel state) with quick links to the egress page.
+                return (
+                  <div key={s.serverId} className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-medium">{s.name}</span>
+                      {s.localRunning ? (
+                        <span className="badge-green">运行中</span>
+                      ) : s.localLastError ? (
+                        <span className="badge-red" title={s.localLastError}>启动失败</span>
+                      ) : (
+                        <span className="badge-gray">已停止</span>
+                      )}
+                    </div>
+                    <div className="mt-2 text-xs text-zinc-500">
+                      {s.localRunning
+                        ? `PID ${s.localPid ?? "-"} · 自 ${s.localStartedAt ? new Date(s.localStartedAt).toLocaleString("zh-CN", { hour12: false }) : "-"}`
+                        : "本机 sing-box 未运行；可在本机代理页启动。"}
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-3 font-mono text-sm">
+                      <span className="text-emerald-400">↑ {fmtRate(s.upBps)}</span>
+                      <span className="text-sky-400">↓ {fmtRate(s.downBps)}</span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-xs">
+                      <span className="text-zinc-500">监听端口 {s.serverId === "local" ? "见本机代理页" : "-"}</span>
+                      <a href="#/egress" className="text-indigo-400 hover:underline">本机代理 →</a>
+                    </div>
+                  </div>
+                );
+              }
               return (
                 <div key={s.serverId} className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate font-medium">{s.name}</span>
-                    {s.type === "ssh" ? (
-                      badge ? (
-                        <span className={badge.cls}>{badge.text}</span>
-                      ) : (
-                        <span className="badge-gray">未监控</span>
-                      )
+                    {badge ? (
+                      <span className={badge.cls}>{badge.text}</span>
                     ) : (
-                      <span className="badge-gray">本地</span>
+                      <span className="badge-gray">未监控</span>
                     )}
                   </div>
                   <div className="mt-2 flex items-baseline gap-3 font-mono text-sm">
