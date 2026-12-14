@@ -16,7 +16,7 @@ export default function ServerDetail({ serverId }: { serverId: string }) {
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    api.servers().then(
+    api.servers(true).then(
       (list) => {
         if (!alive) return;
         const s = list.find((x) => x.id === serverId) ?? null;

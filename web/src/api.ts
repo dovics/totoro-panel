@@ -503,7 +503,8 @@ export const api = {
     req<{ ok: boolean }>("POST", "/api/auth/password", { currentPassword, newPassword }),
 
   // servers
-  servers: () => req<Server[]>("GET", "/api/servers-config"),
+  servers: (includeLocal?: boolean) =>
+    req<Server[]>("GET", includeLocal ? "/api/servers-config?includeLocal=1" : "/api/servers-config"),
   createServer: (body: unknown) => req<Server>("POST", "/api/servers-config", body),
   updateServer: (id: string, body: unknown) => req<Server>("PATCH", `/api/servers-config/${id}`, body),
   deleteServer: (id: string) => req<{ ok: boolean }>("DELETE", `/api/servers-config/${id}`),

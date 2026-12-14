@@ -27,7 +27,7 @@ export default function ServerPage() {
   const [preview, setPreview] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const list = await api.servers();
+    const list = await api.servers(true);
     setServers(list);
     const next: Record<string, ConfigState> = {};
     for (const s of list) {

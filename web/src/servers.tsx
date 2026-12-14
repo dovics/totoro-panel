@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import type { Server as ApiServer } from "./api";
-
 export type ServerRow = {
   id: string;
   name: string;
@@ -24,10 +23,10 @@ export type ServerRow = {
 };
 
 /**
- * Server list for management pages. Local sing-box instances (type='local')
- * are panel-hosted infrastructure carried by the 本机出口 page, not remotely
- * manageable servers, so they never appear here (HYPE-100). Pages that need
- * the full list (instance pickers, dashboard) call api.servers() directly.
+ * Server list for management pages. The backend already defaults
+ * GET /api/servers-config to SSH servers only (HYPE-100); nothing here
+ * filters anymore. Pages that need the local instance too (instance
+ * pickers, egress chain) call api.servers(true).
  */
 export function useServers() {
   const [servers, setServers] = useState<ServerRow[]>([]);
@@ -36,8 +35,7 @@ export function useServers() {
 
   const refresh = async () => {
     try {
-      const all = (await api.servers()) as ServerRow[];
-      setServers(all.filter((s) => s.type !== "local"));
+      setServers((await api.servers()) as ServerRow[]);
       setError("");
     } catch (err) {
       setError((err as Error).message);

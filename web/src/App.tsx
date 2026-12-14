@@ -111,7 +111,7 @@ export default function App() {
   useEffect(() => {
     if (!authed) return;
     api
-      .servers()
+      .servers(true)
       .then((list) => setServers(list.map((s) => ({ id: s.id, name: s.name, type: s.type }))))
       .catch(() => setServers([]));
   }, [authed]);

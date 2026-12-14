@@ -38,7 +38,7 @@ export default function UsersPage() {
   const refresh = useCallback(async () => {
     try {
       // "" = all instances: users may hold memberships on any server
-      const [u, i, s] = await Promise.all([api.users(""), api.inbounds(""), api.servers()]);
+      const [u, i, s] = await Promise.all([api.users(""), api.inbounds(""), api.servers(true)]);
       setUsers(u);
       setInbounds(i);
       setServers(s);

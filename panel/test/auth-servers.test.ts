@@ -173,4 +173,36 @@ describe("servers ssh-test endpoint", () => {
     const del = await api("DELETE", "/api/servers-config/local");
     expect(del.status).toBe(400);
   });
+
+  test("server list hides the local instance unless includeLocal=1 (HYPE-100)", async () => {
+    bootstrap();
+    await api("POST", "/api/auth/login", { username: "admin", password: "admin123" });
+
+    // default list: SSH servers only, the bootstrap 'local' row is hidden
+    const list = await api("GET", "/api/servers-config");
+    expect(list.status).toBe(200);
+    const visible = (await list.json()) as { id: string; type: string }[];
+    expect(visible.some((s) => s.type === "local")).toBe(false);
+
+    // opt back in with includeLocal=1 (instance pickers need the local row)
+    const full = await api("GET", "/api/servers-config?includeLocal=1");
+    expect(full.status).toBe(200);
+    const all = (await full.json()) as { id: string; type: string }[];
+    expect(all.some((s) => s.id === "local" && s.type === "local")).toBe(true);
+
+    // a freshly created SSH server shows up in the default list
+    const created = await api("POST", "/api/servers-config", {
+      name: "list-visibility",
+      type: "ssh",
+      host: "192.0.2.1",
+      publicHost: "192.0.2.1",
+    });
+    expect(created.status).toBe(201);
+    const sshRow = (await created.json()) as { id: string };
+    const after = (await (await api("GET", "/api/servers-config")).json()) as {
+      id: string;
+    }[];
+    expect(after.some((s) => s.id === sshRow.id)).toBe(true);
+    await api("DELETE", `/api/servers-config/${sshRow.id}`);
+  });
 });

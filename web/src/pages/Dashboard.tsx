@@ -31,7 +31,7 @@ export default function DashboardPage() {
   useEffect(() => {
     (async () => {
       try {
-        const list = (await api.servers()).filter((s) => s.type !== "local");
+        const list = await api.servers(true);
         setServers(list);
         const next: Record<string, { running: boolean; status: string | null }> = {};
         for (const s of list) {

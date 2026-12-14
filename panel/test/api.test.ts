@@ -41,9 +41,11 @@ describe("auth guard", () => {
     const res = await api("POST", "/api/auth/login", { username: "admin", password: "admin123" });
     expect(res.status).toBe(200);
     expect(cookie).toContain("totoro_session=");
-    const res2 = await api("GET", "/api/servers-config");
+    const res2 = await api("GET", "/api/servers-config?includeLocal=1");
     expect(res2.status).toBe(200);
     const servers = await res2.json();
+    // the bootstrap 'local' row exists; the default (no includeLocal) list
+    // hides it, the opt-in variant must return it (HYPE-100)
     expect(servers.length).toBeGreaterThan(0);
   });
 });

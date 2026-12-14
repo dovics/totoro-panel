@@ -28,13 +28,19 @@ import {
 
 /**
  * Server registry (stage 1). `type='local'` is the panel-managed local
- * sing-box used by M2a-2; `type='ssh'` servers are registered and can be
- * reach-tested, remote deploy comes in stage 4.
+ * sing-box; `type='ssh'` servers are registered remotely-managed exits.
  *
  * Credentials (HYPE-93): `authMode` selects 'ssh-config' (legacy local
  * OpenSSH setup), 'password' or 'private-key'. Secrets are accepted in the
  * create/update body only, sealed with AES-256-GCM before they touch the
  * database, and never returned — responses carry the masked fingerprint.
+ *
+ * Listing (HYPE-100): GET / defaults to SSH servers only — the local
+ * instance is panel-hosted plumbing (local egress, log/subscription
+ * pipelines), not remotely manageable, so the management list hides it.
+ * Consumers that need the full registry pass `?includeLocal=1` (frontend
+ * instance pickers for logs / live connections / devices / egress chain,
+ * plus Nodes and Users instance filters).
  */
 
 const AUTH_MODES = ["ssh-config", "password", "private-key"] as const;
@@ -157,7 +163,10 @@ export function serverRoutes() {
   const routes = new Hono();
 
   routes.get("/", (c) => {
-    const rows = getDb().select().from(servers).orderBy(servers.createdAt).all();
+    let rows = getDb().select().from(servers).orderBy(servers.createdAt).all();
+    if (c.req.query("includeLocal") !== "1") {
+      rows = rows.filter((s) => s.type !== "local");
+    }
     return c.json(rows.map(publicRow));
   });
 

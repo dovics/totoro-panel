@@ -42,7 +42,7 @@ export default function EgressPage() {
   useEffect(() => {
     load();
     api
-      .servers()
+      .servers(true)
       .then((list) => {
         setServers(list);
         // preload inbounds per server for the chain selector

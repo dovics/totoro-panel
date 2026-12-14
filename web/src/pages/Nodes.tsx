@@ -54,7 +54,7 @@ export default function NodesPage() {
   const refresh = useCallback(async () => {
     try {
       // fetch all instances and all inbounds; filter client-side
-      const [srvs, inbs] = await Promise.all([api.servers(), api.inbounds("")]);
+      const [srvs, inbs] = await Promise.all([api.servers(true), api.inbounds("")]);
       setServers(srvs);
       setInbounds(inbs);
       // default the create-form target to the first SSH instance (a real
