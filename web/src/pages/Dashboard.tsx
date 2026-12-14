@@ -31,7 +31,7 @@ export default function DashboardPage() {
   useEffect(() => {
     (async () => {
       try {
-        const list = await api.servers();
+        const list = (await api.servers()).filter((s) => s.type !== "local");
         setServers(list);
         const next: Record<string, { running: boolean; status: string | null }> = {};
         for (const s of list) {
@@ -72,7 +72,6 @@ export default function DashboardPage() {
     return () => clearInterval(t);
   }, [refreshLive]);
 
-  const sshCount = servers.filter((s) => s.type === "ssh").length;
   const totalUp = live.reduce((acc, s) => acc + s.upBps, 0);
   const totalDown = live.reduce((acc, s) => acc + s.downBps, 0);
   const onlineDevices = live.reduce((acc, s) => acc + s.onlineDevices, 0);
@@ -87,7 +86,7 @@ export default function DashboardPage() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="card">
           <div className="text-3xl font-semibold">{servers.length}</div>
-          <div className="mt-1 text-xs text-zinc-500">服务器（{sshCount} 台 SSH）</div>
+          <div className="mt-1 text-xs text-zinc-500">SSH 服务器</div>
         </div>
         <div className="card">
           <div className="text-3xl font-semibold">

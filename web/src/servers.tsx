@@ -23,6 +23,12 @@ export type ServerRow = {
   lastTestMessage?: string | null;
 };
 
+/**
+ * Server list for management pages. Local sing-box instances (type='local')
+ * are panel-hosted infrastructure carried by the 本机出口 page, not remotely
+ * manageable servers, so they never appear here (HYPE-100). Pages that need
+ * the full list (instance pickers, dashboard) call api.servers() directly.
+ */
 export function useServers() {
   const [servers, setServers] = useState<ServerRow[]>([]);
   const [error, setError] = useState("");
@@ -30,7 +36,8 @@ export function useServers() {
 
   const refresh = async () => {
     try {
-      setServers((await api.servers()) as ServerRow[]);
+      const all = (await api.servers()) as ServerRow[];
+      setServers(all.filter((s) => s.type !== "local"));
       setError("");
     } catch (err) {
       setError((err as Error).message);

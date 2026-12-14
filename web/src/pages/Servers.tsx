@@ -612,8 +612,10 @@ export default function ServersPage() {
                   value={draft.type}
                   onChange={(e) => setDraft({ ...draft, type: e.target.value as "local" | "ssh" })}
                 >
+                  {/* HYPE-100: the local sing-box instance is panel-hosted and
+                      managed on the 本机出口 page, so it is not creatable here
+                      either — the list only ever shows SSH servers. */}
                   <option value="ssh">SSH 远程服务器</option>
-                  <option value="local">本地实例</option>
                 </select>
               </div>
             </div>
