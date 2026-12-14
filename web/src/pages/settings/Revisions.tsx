@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type ConfigRevisionDetail, type ConfigRevisionMeta, type ConfigDiffResult } from "../api";
+import { api, type ConfigRevisionDetail, type ConfigRevisionMeta, type ConfigDiffResult } from "../../api";
 
 const SERVER_ID = "local";
 
@@ -9,7 +9,7 @@ function kindBadge(kind: string): { label: string; cls: string } {
   return { label: "应用", cls: "badge-green" };
 }
 
-export default function RevisionsPage() {
+export default function RevisionsSection() {
   const [revisions, setRevisions] = useState<ConfigRevisionMeta[]>([]);
   const [error, setError] = useState("");
   const [message, setMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
@@ -93,7 +93,7 @@ export default function RevisionsPage() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">配置快照与回滚</h1>
+        <h2 className="text-sm font-medium text-zinc-300">配置快照与回滚（本机 sing-box）</h2>
         <span className="text-xs text-zinc-500">
           每次「应用 / 回滚 / 导入」前自动保存版本；回滚 = 恢复快照 → check → 应用，历史不会被改写
         </span>

@@ -1,7 +1,13 @@
 import { useRef, useState } from "react";
-import { api } from "../api";
+import { api } from "../../api";
+import type { ReactNode } from "react";
 
-export default function BackupPage() {
+/**
+ * 备份恢复 tab: config export/import (from the standalone 备份恢复 page)
+ * merged with the SQLite snapshot card that used to live on the settings
+ * front page, so all backup/restore entry points sit in one place.
+ */
+export default function BackupSection({ dbCard }: { dbCard: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [pendingPayload, setPendingPayload] = useState<unknown>(null);
@@ -73,11 +79,9 @@ export default function BackupPage() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold">配置备份与恢复</h1>
-
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="card space-y-3">
-          <h2 className="text-sm font-medium text-zinc-300">导出备份</h2>
+          <h2 className="text-sm font-medium text-zinc-300">导出备份（配置 JSON）</h2>
           <p className="text-xs text-zinc-500">
             将当前全部服务器、节点、用户（含凭证）导出为 JSON 文件。导出动作会记入审计日志；
             文件内包含<b className="text-amber-400">明文凭证</b>，请加密保管，不要提交到仓库或聊天工具。
@@ -88,7 +92,7 @@ export default function BackupPage() {
         </div>
 
         <div className="card space-y-3">
-          <h2 className="text-sm font-medium text-zinc-300">导入恢复</h2>
+          <h2 className="text-sm font-medium text-zinc-300">导入恢复（配置 JSON）</h2>
           <p className="text-xs text-zinc-500">
             选择之前导出的 JSON 备份。导入内容会先入库（合并或替换），之后需在「服务器」页
             手动「生成并应用配置」才会写回 sing-box —— 保证坏数据不会直接生效。
@@ -124,6 +128,8 @@ export default function BackupPage() {
             </div>
           )}
         </div>
+
+        {dbCard}
       </div>
 
       {message && (

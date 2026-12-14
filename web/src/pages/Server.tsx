@@ -179,7 +179,7 @@ export default function ServerPage() {
       {message?.kind === "ok" && (
         <div className="card text-xs text-zinc-500">
           本次应用已生成配置快照，可在{" "}
-          <a href="#/revisions" className="text-indigo-400 hover:underline">配置快照与回滚</a>{" "}
+          <a href="#/settings/revisions" className="text-indigo-400 hover:underline">配置快照与回滚</a>{" "}
           页查看版本、diff 或一键回滚。
         </div>
       )}
