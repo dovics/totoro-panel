@@ -23,6 +23,11 @@ services:
       # Optional tuning:
       # TOTORO_BACKUP_INTERVAL_MS: 21600000   # SQLite snapshot every 6h
       # TOTORO_BACKUP_KEEP: 14                # snapshots retained in /app/data/backups
+      # Local egress (mixed inbound, HYPE-96): the panel runs a local sing-box
+      # (bundled in the image at /usr/local/bin/sing-box). To use it from the
+      # HOST, set listenHost=0.0.0.0 in the panel's egress settings and publish
+      # the port (loopback-only, not exposed to the LAN):
+      # - "127.0.0.1:2080:2080"
     volumes:
       - panel-data:/app/data
       # Managing SSH servers by host alias requires ~/.ssh/config + keys:
