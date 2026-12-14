@@ -23,7 +23,7 @@ import { resolveProfile, type ResolvedProfile } from "../sub/profile";
  *   POST   /api/subs/:id/rotate     rotate (revoke + reissue in one action)
  *   DELETE /api/subs/:id            revoke a token
  *   GET    /api/subs/access-logs    recent access trail
- *   GET    /api/subs/:id/qr         PNG QR code of the subscription URL
+ *   GET    /api/subs/:id/qr         PNG QR code (mode=singbox import link | mode=url raw URL)
  *
  * Public endpoint (NO panel auth; the token IS the credential):
  *   GET /sub/:token?target=clash|singbox|v2ray
@@ -69,6 +69,24 @@ function storedPlain(row: { tokenEnc: string | null }): string | null {
 export function subUrlFor(baseHost: string, token: string, target?: string): string {
   const t = target ? `?target=${target}` : "";
   return `http://${baseHost}/sub/${token}${t}`;
+}
+
+/**
+ * sing-box official apps (SFI/SFM/SFA/Hiddify…) only accept their own
+ * import link when scanning a QR code: a bare subscription URL parses
+ * into an import with an empty name and empty url, surfacing as blank
+ * fields in the client's new-profile form. libbox's
+ * ParseRemoteProfileImportLink reads url=<sub> from the query and the
+ * profile name from the URL fragment, so we encode both here.
+ */
+export function singboxImportLinkFor(subUrl: string, name: string): string {
+  const frag = name ? encodeURIComponent(name) : "sub";
+  return `sing-box://import-remote-profile?url=${encodeURIComponent(subUrl)}#${frag}`;
+}
+
+/** What a QR code encodes: sing-box import link (default) or raw sub URL. */
+export function qrPayloadFor(subUrl: string, mode: "singbox" | "url", username: string): string {
+  return mode === "url" ? subUrl : singboxImportLinkFor(subUrl, username);
 }
 
 /** Collect the node list a subscription must expose for one user. */
@@ -351,10 +369,15 @@ export function subRoutes() {
     return c.json({ items: rows });
   });
 
-  // GET /api/subs/:id/qr — PNG QR code of the subscription URL
+  // GET /api/subs/:id/qr — PNG QR code of the subscription URL.
+  // mode=singbox (default) encodes a sing-box://import-remote-profile link
+  // named after the user — what SFI/SFM/SFA expect when scanning. mode=url
+  // encodes the raw subscription URL for generic clients (Shadowrocket,
+  // Stash, Clash Meta, v2rayNG…).
   routes.get("/:id/qr", async (c) => {
     const db = getDb();
     const id = c.req.param("id");
+    const mode = c.req.query("mode") === "url" ? "url" : "singbox";
     const [row] = db.select().from(subTokens).where(eq(subTokens.id, id)).all();
     if (!row) return c.json({ error: "token 不存在" }, 404);
     const secret = storedPlain(row);
@@ -365,7 +388,9 @@ export function subRoutes() {
       );
     }
     const baseHost = subBaseHost(c.req.header("host"));
-    const url = subUrlFor(baseHost, secret);
+    const subUrl = subUrlFor(baseHost, secret);
+    const [user] = db.select().from(users).where(eq(users.id, row.userId)).all();
+    const url = qrPayloadFor(subUrl, mode, user?.username ?? "sub");
     const QRCode = (await import("qrcode")).default;
     const png = await QRCode.toBuffer(url, {
       type: "png",

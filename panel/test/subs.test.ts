@@ -4,7 +4,7 @@ import { getDb } from "../src/db";
 import { users, userInbound, inbounds, servers, subTokens, subAccessLogs } from "../src/db/schema";
 import { eq } from "drizzle-orm";
 import { resetDb } from "./helpers";
-import { buildPayload, sniffFormat } from "../src/routes/subs";
+import { buildPayload, sniffFormat, qrPayloadFor, singboxImportLinkFor } from "../src/routes/subs";
 import type { SubPayload } from "../src/sub/formats";
 import { renderClash, renderSingbox, renderV2ray, subUserInfo } from "../src/sub/formats";
 import { encrypt } from "../src/lib/crypto";
@@ -116,6 +116,43 @@ describe("subscription token management", () => {
     // restore the encrypted plaintext for the rest of the suite
     const rot = await api("POST", `/api/subs/${row.id}/rotate`);
     expect(rot.status).toBe(200);
+  });
+
+  test("QR payload: singbox mode wraps the sub URL in an import link named after the user", async () => {
+    const db = getDb();
+    const [row] = db.select().from(subTokens).where(eq(subTokens.userId, userId)).all();
+    const list = await api("GET", "/api/subs");
+    const body = (await list.json()) as { tokens: Array<{ id: string; subUrl: string | null }> };
+    const subUrl = body.tokens.find((t) => t.id === row.id)!.subUrl!;
+
+    // the endpoint renders a PNG for both modes and they must differ
+    const sing = await api("GET", `/api/subs/${row.id}/qr`);
+    expect(sing.status).toBe(200);
+    expect(sing.headers.get("content-type")).toBe("image/png");
+    const raw = await api("GET", `/api/subs/${row.id}/qr?mode=url`);
+    expect(raw.status).toBe(200);
+    const singPng = new Uint8Array(await sing.arrayBuffer());
+    const rawPng = new Uint8Array(await raw.arrayBuffer());
+    expect(singPng.length).toBeGreaterThan(100);
+    expect(rawPng.length).toBeGreaterThan(100);
+    expect(Buffer.from(singPng).equals(Buffer.from(rawPng))).toBe(false);
+
+    // the exact payloads the two codes carry
+    expect(qrPayloadFor(subUrl, "singbox", "alice")).toBe(
+      `sing-box://import-remote-profile?url=${encodeURIComponent(subUrl)}#alice`,
+    );
+    expect(qrPayloadFor(subUrl, "url", "alice")).toBe(subUrl);
+  });
+
+  test("singboxImportLinkFor escapes url and name", () => {
+    const link = singboxImportLinkFor("http://h:5800/sub/totoro_sub_x?a=1", "张三 pc");
+    expect(link).toBe(
+      `sing-box://import-remote-profile?url=${encodeURIComponent("http://h:5800/sub/totoro_sub_x?a=1")}#${encodeURIComponent("张三 pc")}`,
+    );
+    // empty name falls back to a stable fragment
+    expect(singboxImportLinkFor("http://h/sub/t", "")).toBe(
+      "sing-box://import-remote-profile?url=http%3A%2F%2Fh%2Fsub%2Ft#sub",
+    );
   });
 
   test("public endpoint serves clash yaml by default", async () => {
