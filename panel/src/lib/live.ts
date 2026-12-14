@@ -11,7 +11,7 @@
  * Everything lives in memory; only the devices table is persistent.
  */
 import { getDb } from "../db";
-import { devices } from "../db/schema";
+import { devices, servers } from "../db/schema";
 import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { tunnelState } from "./tunnel";
@@ -28,7 +28,10 @@ export type ClashConn = {
     destinationIP?: string;
     destinationPort?: string;
     host?: string;
+    /** Client process name (sing-box find_process: e.g. "chrome.exe"). */
     process?: string;
+    /** Full client process path (sing-box find_process). */
+    processPath?: string;
   };
   upload: number;
   download: number;
@@ -60,6 +63,8 @@ export type LiveDevice = {
 export type LiveConnection = {
   id: string;
   source: string;
+  /** Client process name when known (local Clash API reports it). */
+  process: string | null;
   dest: string;
   network: string;
   inboundTag: string;
@@ -78,6 +83,9 @@ export type ServerLiveSnapshot = {
   /** Aggregate up/down rates across all active connections. */
   upBps: number;
   downBps: number;
+  /** Cumulative instance counters from the Clash API (since instance start). */
+  downloadTotal: number;
+  uploadTotal: number;
   devices: LiveDevice[];
   connections: LiveConnection[];
 };
@@ -158,9 +166,14 @@ export function ingestConnections(
     const downBps = prev && dt > 0 ? Math.max(0, (c.download - prev.down) / dt) : 0;
 
     const src = normIp(c.metadata.sourceIP);
+    // sing-box find_process fills processPath (full path); fall back to
+    // process and reduce both to the bare file name.
+    const rawProc = c.metadata.processPath || c.metadata.process || "";
+    const proc = rawProc.split(/[\\/]/).pop()?.trim() || null;
     const view: LiveConnection = {
       id: c.id,
       source: src,
+      process: proc,
       dest: destOf(c.metadata),
       network: c.metadata.network,
       inboundTag: c.metadata.type === "inner" ? c.rule : (c.chains[0] ?? ""),
@@ -243,6 +256,8 @@ export function ingestConnections(
     fetchedAt: nowStr,
     upBps: Math.round(totalUp),
     downBps: Math.round(totalDown),
+    downloadTotal: reply.downloadTotal ?? 0,
+    uploadTotal: reply.uploadTotal ?? 0,
     devices: devicesLive,
     connections: connViews.sort((a, b) => b.upBps + b.downBps - (a.upBps + a.downBps)),
   };
@@ -294,7 +309,10 @@ export function startPoller(
   const tick = async () => {
     pollerTimers.delete(serverId);
     const st = tunnelState(serverId);
-    if (!st || st.status !== "connected") {
+    const connected = st?.status === "connected";
+    // type='local' servers have no SSH tunnel: their Clash API lives on this
+    // host's loopback and tunnelSocket falls back to a direct connection.
+    if (!connected && !isLocalServer(serverId)) {
       // tunnel down: keep the loop alive so it resumes when the tunnel does
       schedule(serverId, intervalMs, tick);
       return;
@@ -319,6 +337,20 @@ export function startPoller(
 
 const pollerTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
+/** True when serverId is the panel-managed local sing-box instance. */
+function isLocalServer(serverId: string): boolean {
+  try {
+    const [row] = getDb()
+      .select({ type: servers.type })
+      .from(servers)
+      .where(eq(servers.id, serverId))
+      .all();
+    return row?.type === "local";
+  } catch {
+    return false;
+  }
+}
+
 export function stopPoller(serverId: string): void {
   const timer = pollerTimers.get(serverId);
   if (timer) {
@@ -330,3 +362,68 @@ export function stopPoller(serverId: string): void {
 }
 
 export { inflight };
+
+// ---------- local poller sweep (HYPE-105) -------------------------------------
+
+const SWEEP_INTERVAL_MS = Number(process.env.TOTORO_LIVE_SWEEP_MS ?? 10_000);
+
+let sweepTimer: ReturnType<typeof setInterval> | null = null;
+let sweepPollMs = 1_000;
+let sweepFetcher: ConnectionsFetcher | null = null;
+let onPollerStart: ((serverId: string) => void) | null = null;
+
+/**
+ * Keep one live poller running for every type='local' server (their Clash
+ * API is reachable on this host's loopback without a tunnel). SSH servers
+ * keep the request-driven startPoller via the tunnel/ensure endpoint.
+ */
+export function sweepLocalPollers(): void {
+  if (!sweepFetcher) return;
+  const rows = getDb().select().from(servers).all();
+  const wanted = rows.filter((r) => r.type === "local").map((r) => r.id);
+  for (const id of wanted) {
+    if (!pollerTimers.has(id)) {
+      startPoller(id, sweepPollMs, sweepFetcher);
+      onPollerStart?.(id);
+    }
+  }
+  for (const id of [...new Set(rows.map((r) => r.id))]) {
+    if (!wanted.includes(id) && pollerTimers.has(id) && !tunnelState(id)) stopPoller(id);
+  }
+}
+
+/**
+ * Start the periodic local-poller sweep (idempotent, called from bootstrap).
+ * pollMs/fetcher mirror the SSH path's poll cadence and Clash API client.
+ */
+export function startLocalPollerSweep(
+  pollMs: number,
+  fetcher: ConnectionsFetcher,
+  onNewPoller?: (serverId: string) => void,
+  sweepMs = SWEEP_INTERVAL_MS,
+): void {
+  sweepPollMs = pollMs;
+  sweepFetcher = fetcher;
+  onPollerStart = onNewPoller ?? null;
+  if (sweepTimer) return;
+  sweepTimer = setInterval(() => {
+    try {
+      sweepLocalPollers();
+    } catch (e) {
+      console.error("[live-sweep] failed:", (e as Error).message);
+    }
+  }, sweepMs);
+  sweepTimer.unref?.();
+  // first sweep immediately so the local instance is being polled before
+  // the first pageview
+  try {
+    sweepLocalPollers();
+  } catch {
+    /* db not ready — the interval retries */
+  }
+}
+
+export function stopLocalPollerSweep(): void {
+  if (sweepTimer) clearInterval(sweepTimer);
+  sweepTimer = null;
+}

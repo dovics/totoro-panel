@@ -1,4 +1,4 @@
-import { bootstrap, app, handleWsUpgrade } from "./index";
+import { bootstrap, app, handleWsUpgrade, startLocalLiveMonitoring } from "./index";
 import { addClient, removeClient, fanoutSnapshot } from "./lib/ws-hub";
 import {
   addLogClient,
@@ -7,6 +7,11 @@ import {
 } from "./lib/loghub";
 import { startCollector } from "./lib/logcollector";
 bootstrap();
+// live connections (HYPE-105): poll the local sing-box Clash API directly
+// (loopback, no tunnel) so 本机代理 insights work without opening the page.
+// Started with the server process, not at import time, so importing the app
+// in tests does not spawn pollers against a real loopback Clash API.
+startLocalLiveMonitoring();
 
 type WsData = { serverId: string; kind?: "connections" | "logs" };
 const wsData = (d: unknown) => (d ?? {}) as Partial<WsData>;

@@ -33,6 +33,9 @@ import { startQuotaEngine } from "./lib/quota-engine";
 import { addLogClient, removeLogClient, logClientCount, replayLog, clearLogHub } from "./lib/loghub";
 import { startLogCollectorSweep } from "./lib/logsupervisor";
 import { pruneLogs } from "./lib/logstore";
+import { startLocalPollerSweep } from "./lib/live";
+import { fetchConnections } from "./lib/clash-client";
+import { fanoutSnapshot } from "./lib/ws-hub";
 import { localEgressRoutes } from "./routes/local-egress";
 import { panelVersion } from "./lib/version";
 
@@ -114,6 +117,13 @@ startScheduledBackups();
 // log collectors (stage 7): follow servers that come online, prune retention every 6h
 startLogCollectorSweep();
 setInterval(() => pruneLogs(), 6 * 60 * 60 * 1000).unref?.();
+
+// live connections (HYPE-105): the actual startLocalLiveMonitoring() call
+// happens in server.ts when the panel process boots; keeping it out of
+// import time means tests that import the app don't spawn loopback pollers.
+export function startLocalLiveMonitoring(): void {
+  startLocalPollerSweep(1_000, fetchConnections, (id) => fanoutSnapshot(id));
+}
 
 // --- audit log (read-only) -----------------------------------------------------
 // Detailed paginated/filtered query lives in routes/safety.ts (auditQueryRoutes);
