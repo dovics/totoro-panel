@@ -250,7 +250,7 @@ export default function SubsPage() {
     try {
       const r = await api.issueSubToken(userId);
       await navigator.clipboard.writeText(r.subUrl).catch(() => undefined);
-      flash(`订阅链接已签发并复制（仅此一次展示）：${r.subUrl}`);
+      flash(`订阅链接已签发并复制：${r.subUrl}`);
       refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -262,7 +262,7 @@ export default function SubsPage() {
     try {
       const r = await api.rotateSubToken(t.id);
       await navigator.clipboard.writeText(r.subUrl).catch(() => undefined);
-      flash(`新链接已复制（仅此一次展示）：${r.subUrl}`);
+      flash(`新链接已复制：${r.subUrl}`);
       refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -297,11 +297,15 @@ export default function SubsPage() {
   };
 
   const fetchQr = async (t: SubTokenRow, mode: "singbox" | "url"): Promise<string | null> => {
-    // the QR endpoint needs the plaintext token; if it is gone (restart),
-    // tell the user to rotate instead of showing a broken image
+    // the QR endpoint decrypts the stored token; legacy hash-only rows
+    // (created before encrypted storage) must be rotated once to recover
     const res = await fetch(`/api/subs/${t.id}/qr?mode=${mode}`);
     if (res.status === 404) {
-      setError("明文链接已不可用（面板重启后丢失），请重置 token 后再扫码");
+      setError("token 不存在，请刷新页面");
+      return null;
+    }
+    if (res.status === 409) {
+      setError("该 token 创建于旧版本（未存明文），请点「重置」后即可恢复二维码与链接");
       return null;
     }
     if (!res.ok) {
@@ -586,6 +590,15 @@ export default function SubsPage() {
                   </select>
                 </label>
                 <div className="flex gap-2">
+                  {t.subUrl ? (
+                    <button className="btn-ghost" onClick={() => copy(t.subUrl!, `sub-${t.id}`)}>
+                      {copied === `sub-${t.id}` ? "已复制" : "复制链接"}
+                    </button>
+                  ) : (
+                    <span className="text-xs text-zinc-500" title="旧版 token 未存明文，重置一次即可恢复链接与二维码">
+                      链接不可用
+                    </span>
+                  )}
                   <button className="btn-ghost" onClick={() => showQr(t)}>
                     二维码
                   </button>

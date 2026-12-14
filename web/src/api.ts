@@ -344,6 +344,8 @@ export type SubTokenRow = {
   username: string | null;
   userEnabled: boolean;
   userExpired: boolean;
+  /** Full subscription URL, decrypted on demand; null for legacy hash-only tokens. */
+  subUrl: string | null;
   /** True when the bound user has inbounds on loopback-exit servers. */
   hasLoopbackNodes?: boolean;
 };
