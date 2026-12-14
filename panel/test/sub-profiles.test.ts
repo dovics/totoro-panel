@@ -88,7 +88,7 @@ describe("sub profiles: bootstrap default", () => {
         type: "remote",
         tag: "geosite-cn",
         format: "binary",
-        url: "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/cn.srs",
+        url: "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
         download_detour: "PROXY",
       },
     ]);

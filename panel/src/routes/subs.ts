@@ -198,6 +198,22 @@ export function subRoutes() {
       .leftJoin(users, eq(subTokens.userId, users.id))
       .all();
     const baseHost = subBaseHost(c.req.header("host"));
+    // per-token node health: any membership on a loopback-exit server makes
+    // the subscription carry dead nodes — surfaced in the UI as a warning
+    const userInbounds = db.select().from(userInbound).all();
+    const inbRows = db.select().from(inbounds).all();
+    const serverRows = db.select().from(servers).all();
+    const loopbackServerIds = new Set(
+      serverRows
+        .filter((s) => ["127.0.0.1", "::1", "localhost"].includes((s.publicHost || "").trim().toLowerCase()))
+        .map((s) => s.id),
+    );
+    const loopbackInboundIds = new Set(
+      inbRows.filter((i) => loopbackServerIds.has(i.serverId)).map((i) => i.id),
+    );
+    const loopbackUserIds = new Set(
+      userInbounds.filter((l) => loopbackInboundIds.has(l.inboundId)).map((l) => l.userId),
+    );
     return c.json({
       baseHost,
       tokens: rows.map((r) => {
@@ -207,6 +223,7 @@ export function subRoutes() {
           ...rest,
           subUrl: plain ? subUrlFor(baseHost, plain) : null,
           userExpired: !!r.userExpiresAt && r.userExpiresAt <= new Date().toISOString(),
+          hasLoopbackNodes: loopbackUserIds.has(r.userId),
         };
       }),
     });

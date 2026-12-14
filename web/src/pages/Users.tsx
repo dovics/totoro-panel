@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type Inbound, type ProxyUser } from "../api";
 
+/** Loopback addresses that can never work in a client subscription. */
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
+
 function fmtBytes(n: number): string {
   if (!n) return "不限";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -321,6 +324,14 @@ export default function UsersPage() {
                     className="flex items-center gap-2 rounded-lg bg-zinc-950/60 px-3 py-2"
                   >
                     <span className="badge badge-gray">{m.tag}</span>
+                    {m.publicHost && LOOPBACK_HOSTS.has(m.publicHost.trim().toLowerCase()) && (
+                      <span
+                        className="shrink-0 badge badge-amber"
+                        title="所属服务器出口地址是 127.0.0.1，客户端无法连接该节点；请在「服务器」页修改出口或改用远程实例的节点"
+                      >
+                        ⚠ 127.0.0.1
+                      </span>
+                    )}
                     <code className="min-w-0 flex-1 truncate font-mono text-xs text-zinc-400">
                       {m.shareLink ?? "（无链接）"}
                     </code>

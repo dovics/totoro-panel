@@ -527,6 +527,11 @@ export default function ServersPage() {
                       : "面板本机 sing-box（127.0.0.1）"}
                     {s.publicHost ? ` · 出口 ${s.publicHost}` : ""}
                   </p>
+                  {["127.0.0.1", "::1", "localhost"].includes((s.publicHost || "").trim().toLowerCase()) && (
+                    <p className="mt-1 text-xs text-amber-400">
+                      ⚠ 出口地址为 127.0.0.1：该实例名下节点在客户端侧不可连。若面板跑在服务器本机，请把「客户端出口地址」改为真实公网 IP；否则不要把该实例的节点勾给订阅用户。
+                    </p>
+                  )}
                   {s.type === "ssh" && s.authMode !== "ssh-config" && (
                     <p className="mt-1 text-xs text-zinc-500">
                       已存凭据：{s.hasSecret ? s.secretFingerprint ?? "已设置" : "未设置"}

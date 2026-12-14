@@ -59,7 +59,7 @@ export function userRoutes() {
           } catch {
             uri = null;
           }
-          return { inboundId: inb.id, tag: inb.tag, type: inb.type, shareLink: uri };
+          return { inboundId: inb.id, tag: inb.tag, type: inb.type, shareLink: uri, publicHost: serverById.get(inb.serverId)?.publicHost ?? null };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
       return { ...u, expired: isExpired(u), memberships };

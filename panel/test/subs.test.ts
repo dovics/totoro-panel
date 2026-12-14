@@ -5,6 +5,7 @@ import { users, userInbound, inbounds, servers, subTokens, subAccessLogs } from 
 import { eq } from "drizzle-orm";
 import { resetDb } from "./helpers";
 import { buildPayload, sniffFormat } from "../src/routes/subs";
+import type { SubPayload } from "../src/sub/formats";
 import { renderClash, renderSingbox, renderV2ray, subUserInfo } from "../src/sub/formats";
 import { encrypt } from "../src/lib/crypto";
 
@@ -229,6 +230,46 @@ describe("subscription token management", () => {
     expect(sniffFormat("")).toBe("clash");
   });
 
+  test("duplicate node tags get numeric suffixes (same inbound tag on two servers)", () => {
+    const mkInb = (id: string, serverId: string, tag: string) => ({
+      id,
+      serverId,
+      tag,
+      type: "vless" as const,
+      listen: "::",
+      listenPort: 443,
+      enabled: true,
+      config: { realityPublicKey: "pk", serverName: "sni", shortIds: ["sid"] },
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    } as const);
+    const mkNode = (inbound: ReturnType<typeof mkInb>) => ({
+      inbound,
+      credential: { uuid: "u-1" },
+      host: "h",
+      username: "dovics",
+    });
+    // same tag on two different servers — exactly the vless-reality case
+    const payload = {
+      nodes: [mkNode(mkInb("a", "local", "vless-reality")), mkNode(mkInb("b", "srv2", "vless-reality"))],
+      user: { username: "dovics" },
+    } as unknown as SubPayload;
+
+    // sing-box: outbound tags must be unique (client 400s otherwise)
+    const sb = JSON.parse(renderSingbox(payload).body) as { outbounds: Array<{ tag?: string }> };
+    const sbTags = sb.outbounds.map((o) => o.tag).filter((t): t is string => !!t);
+    expect(new Set(sbTags).size).toBe(sbTags.length);
+    expect(sbTags).toContain("vless-reality-dovics");
+    expect(sbTags).toContain("vless-reality-dovics-2");
+
+    // clash + v2ray use the same names for consistency
+    const clash = renderClash(payload).body;
+    expect(clash).toContain("vless-reality-dovics");
+    expect(clash).toContain("vless-reality-dovics-2");
+    const v2 = Buffer.from(renderV2ray(payload).body, "base64").toString("utf8");
+    expect(v2).toContain("vless-reality-dovics-2");
+  });
+
   test("disabled user → empty node list; disabled inbound disappears", async () => {
     const db = getDb();
     // disable user
@@ -347,7 +388,7 @@ describe("subscription formats unit", () => {
     expect(cnRule.outbound).toBe("direct");
     // rule_set urls point at the sing-geosite rule-set branch (.srs binary)
     const cnSet = parsed.route.rule_set.find((rs: { tag: string }) => rs.tag === "geosite-cn");
-    expect(cnSet.url).toBe("https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/cn.srs");
+    expect(cnSet.url).toBe("https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs");
   });
 
   test("v2ray base64 decodes to URI list", () => {
