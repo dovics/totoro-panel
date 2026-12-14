@@ -37,6 +37,8 @@ export type Membership = {
   tag: string;
   type: string;
   shareLink: string | null;
+  /** Outbound address of the owning server (null when server row missing). */
+  publicHost?: string | null;
 };
 
 export type ProxyUser = {
@@ -342,6 +344,8 @@ export type SubTokenRow = {
   username: string | null;
   userEnabled: boolean;
   userExpired: boolean;
+  /** True when the bound user has inbounds on loopback-exit servers. */
+  hasLoopbackNodes?: boolean;
 };
 
 export type SubAccessLog = {
@@ -669,9 +673,11 @@ export const api = {
   dashboardLive: () =>
     req<{ servers: DashboardLiveRow[]; fetchedAt: string }>("GET", `/api/dashboard-live`),
 
-  // inbounds (consumed by M2a-2 pages)
+  // inbounds (consumed by M2a-2 pages); pass "" for all instances
   inbounds: (serverId: string) =>
-    req<Inbound[]>("GET", `/api/inbounds?serverId=${encodeURIComponent(serverId)}`),
+    serverId
+      ? req<Inbound[]>("GET", `/api/inbounds?serverId=${encodeURIComponent(serverId)}`)
+      : req<Inbound[]>("GET", `/api/inbounds`),
   createInbound: (body: unknown) => req<Inbound>("POST", "/api/inbounds", body),
   updateInbound: (id: string, body: unknown) => req<Inbound>("PATCH", `/api/inbounds/${id}`, body),
   deleteInbound: (id: string) => req<{ ok: boolean }>("DELETE", `/api/inbounds/${id}`),

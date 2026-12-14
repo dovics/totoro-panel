@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, type Inbound } from "../api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, type Inbound, type Server } from "../api";
 
 type Protocol = "vless" | "hysteria2";
+
+/** Loopback addresses that can never work in a client subscription. */
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
+
+/** A server instance whose outbound address is unusable for clients. */
+function isLoopbackPublicHost(s: Server | undefined): boolean {
+  if (!s) return false;
+  return LOOPBACK_HOSTS.has((s.publicHost || "").trim().toLowerCase());
+}
 
 const DEFAULT_VLESS = {
   serverName: "www.microsoft.com",
@@ -19,6 +28,9 @@ const DEFAULT_HY2 = {
 
 export default function NodesPage() {
   const [inbounds, setInbounds] = useState<Inbound[]>([]);
+  const [servers, setServers] = useState<Server[]>([]);
+  // "" = show every instance; otherwise filter by serverId
+  const [serverFilter, setServerFilter] = useState<string>("");
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Inbound | null>(null);
@@ -30,10 +42,27 @@ export default function NodesPage() {
   const [vlessCfg, setVlessCfg] = useState({ ...DEFAULT_VLESS });
   const [hy2Cfg, setHy2Cfg] = useState({ ...DEFAULT_HY2 });
   const [formError, setFormError] = useState("");
+  // selected target instance for NEW inbounds (edit keeps its own serverId)
+  const [serverId, setServerId] = useState<string>("");
+
+  const serverById = useMemo(() => new Map(servers.map((s) => [s.id, s])), [servers]);
+  const visibleInbounds = useMemo(
+    () => (serverFilter ? inbounds.filter((i) => i.serverId === serverFilter) : inbounds),
+    [inbounds, serverFilter],
+  );
 
   const refresh = useCallback(async () => {
     try {
-      setInbounds(await api.inbounds("local"));
+      // fetch all instances and all inbounds; filter client-side
+      const [srvs, inbs] = await Promise.all([api.servers(), api.inbounds("")]);
+      setServers(srvs);
+      setInbounds(inbounds);
+      // default the create-form target to the first SSH instance (a real
+      // remote exit), falling back to whatever exists
+      setServerId((prev) => {
+        if (prev && srvs.some((s) => s.id === prev)) return prev;
+        return srvs.find((s) => s.type === "ssh")?.id ?? srvs[0]?.id ?? "";
+      });
     } catch (e) {
       setError((e as Error).message);
     }
@@ -52,6 +81,10 @@ export default function NodesPage() {
     setHy2Cfg({ ...DEFAULT_HY2 });
     setFormError("");
     setEditing(null);
+    setServerId((prev) => {
+      if (prev && servers.some((s) => s.id === prev)) return prev;
+      return servers.find((s) => s.type === "ssh")?.id ?? servers[0]?.id ?? "";
+    });
   };
 
   const openEdit = (inb: Inbound) => {
@@ -87,12 +120,13 @@ export default function NodesPage() {
     if (!portNum || portNum < 1 || portNum > 65535) return setFormError("端口无效");
 
     const config = protocol === "vless" ? vlessCfg : hy2Cfg;
+    if (!editing && !serverId) return setFormError("请选择所属服务器实例");
     try {
       if (editing) {
         await api.updateInbound(editing.id, { tag, listenPort: portNum, enabled, config });
       } else {
         await api.createInbound({
-          serverId: "local",
+          serverId,
           tag,
           type: protocol,
           listenPort: portNum,
@@ -143,7 +177,36 @@ export default function NodesPage() {
 
       {showForm && (
         <form onSubmit={submit} className="card space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+            <div>
+              <label className="label">所属实例</label>
+              <select
+                className="input"
+                value={serverId}
+                onChange={(e) => setServerId(e.target.value)}
+                disabled={!!editing}
+              >
+                {servers.length === 0 && <option value="">（无可用实例）</option>}
+                {servers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                    {isLoopbackPublicHost(s) ? "（出口 127.0.0.1，客户端不可用）" : ""}
+                  </option>
+                ))}
+              </select>
+              {serverId && !editing && (() => {
+                const s = servers.find((x) => x.id === serverId);
+                if (!s) return null;
+                if (isLoopbackPublicHost(s)) {
+                  return (
+                    <p className="mt-1 text-xs text-red-400">
+                      该实例出口地址为 127.0.0.1，订阅里的节点将无法连接；请先在「服务器」页把「客户端出口地址」改为真实公网 IP。
+                    </p>
+                  );
+                }
+                return <p className="mt-1 text-xs text-zinc-500">节点将挂在 {s.name}（出口 {s.publicHost}）</p>;
+              })()}
+            </div>
             <div>
               <label className="label">标签（sing-box inbound tag）</label>
               <input
@@ -277,10 +340,31 @@ export default function NodesPage() {
       )}
 
       <div className="card overflow-x-auto p-0">
+        <div className="flex items-center gap-2 border-b border-zinc-800 px-4 py-3">
+          <span className="text-xs text-zinc-500">实例筛选</span>
+          <select
+            className="input w-auto py-1 text-xs"
+            value={serverFilter}
+            onChange={(e) => setServerFilter(e.target.value)}
+          >
+            <option value="">全部实例</option>
+            {servers.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          {serverId && !editing && isLoopbackPublicHost(serverById.get(serverId)) && (
+            <span className="ml-auto text-xs text-amber-400">
+              提示：所选实例出口为 127.0.0.1，其名下节点在客户端侧不可用
+            </span>
+          )}
+        </div>
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-zinc-800 text-left text-xs text-zinc-500">
               <th className="px-4 py-3">标签</th>
+              <th className="px-4 py-3">实例</th>
               <th className="px-4 py-3">协议</th>
               <th className="px-4 py-3">端口</th>
               <th className="px-4 py-3">状态</th>
@@ -288,16 +372,26 @@ export default function NodesPage() {
             </tr>
           </thead>
           <tbody>
-            {inbounds.length === 0 && (
+            {visibleInbounds.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-zinc-500">
-                  还没有入站，点击右上角「新建入站」创建第一个节点
+                <td colSpan={6} className="px-4 py-8 text-center text-zinc-500">
+                  {serverFilter ? "该实例下还没有入站，点击右上角「新建入站」创建" : "还没有入站，点击右上角「新建入站」创建第一个节点"}
                 </td>
               </tr>
             )}
-            {inbounds.map((inb) => (
+            {visibleInbounds.map((inb) => (
               <tr key={inb.id} className="border-b border-zinc-800/60 last:border-0">
-                <td className="px-4 py-3 font-mono text-zinc-200">{inb.tag}</td>
+                <td className="px-4 py-3 font-mono text-zinc-200">
+                  {inb.tag}
+                  {isLoopbackPublicHost(serverById.get(inb.serverId)) && (
+                    <span className="ml-2 text-xs text-amber-400" title="所属实例出口为 127.0.0.1，客户端无法连接">
+                      ⚠ 127.0.0.1
+                    </span>
+                  )}
+                </td>
+                <td className="px-4 py-3 text-zinc-400">
+                  {serverById.get(inb.serverId)?.name ?? inb.serverId}
+                </td>
                 <td className="px-4 py-3">
                   {inb.type === "vless" ? "VLESS+Reality" : "Hysteria2"}
                 </td>

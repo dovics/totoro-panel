@@ -388,7 +388,7 @@ describe("subscription formats unit", () => {
     expect(cnRule.outbound).toBe("direct");
     // rule_set urls point at the sing-geosite rule-set branch (.srs binary)
     const cnSet = parsed.route.rule_set.find((rs: { tag: string }) => rs.tag === "geosite-cn");
-    expect(cnSet.url).toBe("https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/cn.srs");
+    expect(cnSet.url).toBe("https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs");
   });
 
   test("v2ray base64 decodes to URI list", () => {

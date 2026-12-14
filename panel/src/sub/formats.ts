@@ -417,7 +417,7 @@ export function renderSingbox(payload: SubPayload, opts?: SubRouteOptions): { bo
           type: "remote",
           tag,
           format: "binary",
-          url: `https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/${rule.value}.srs`,
+          url: `https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-${rule.value}.srs`,
           download_detour: "PROXY",
         });
       }

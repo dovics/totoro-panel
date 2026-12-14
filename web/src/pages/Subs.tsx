@@ -536,6 +536,14 @@ export default function SubsPage() {
               <div key={t.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2">
                 <span className="font-medium text-zinc-100">{t.username ?? "（用户已删除）"}</span>
                 <span className="badge badge-gray font-mono">尾号 {t.tokenTail}</span>
+                {t.hasLoopbackNodes && (
+                  <span
+                    className="badge badge-amber"
+                    title="该用户名下有节点属于出口为 127.0.0.1 的实例，订阅里会包含无法连接的死节点；请在「用户」页取消勾选这些入站，或在「服务器」页修改出口地址"
+                  >
+                    ⚠ 含 127.0.0.1 死节点
+                  </span>
+                )}
                 <span className="text-xs text-zinc-500">
                   {t.accessCount} 次拉取{t.lastAccessAt ? ` · 最近 ${t.lastAccessAt.replace("T", " ").slice(0, 16)}` : ""}
                 </span>
