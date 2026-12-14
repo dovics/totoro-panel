@@ -235,6 +235,8 @@ export type LiveDevice = {
 export type LiveConnection = {
   id: string;
   source: string;
+  /** Client process name when known (local Clash API reports it). */
+  process: string | null;
   dest: string;
   network: string;
   inboundTag: string;
@@ -251,6 +253,9 @@ export type LiveSnapshot = {
   fetchedAt: string;
   upBps: number;
   downBps: number;
+  /** Cumulative instance counters from the Clash API (since instance start). */
+  downloadTotal: number;
+  uploadTotal: number;
   devices: LiveDevice[];
   connections: LiveConnection[];
 };

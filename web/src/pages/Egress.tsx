@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type Inbound, type LocalEgressSettings, type LocalEgressStatus, type Server } from "../api";
+import LocalLiveInsights from "./LocalLiveInsights";
 
 type Msg = { kind: "ok" | "err" | "warn"; text: string } | null;
 
@@ -285,6 +286,9 @@ export default function EgressPage() {
           </p>
         </div>
       </div>
+
+      {/* 本机实时流量洞察 (HYPE-105)：客户端 TOP + 目标 TOP + 连接明细 */}
+      <LocalLiveInsights />
     </div>
   );
 }

@@ -269,9 +269,13 @@ export function renderConfig(input: {
         ...config.outbounds,
       ];
     }
-    config.route = {
+    config.route = ({
       rules: [{ inbound: ["egress-mixed"], outbound: "EGRESS" }],
-    };
+      // HYPE-105: fill metadata.processPath on /connections so the panel's
+      // realtime insight view can label local traffic with the client
+      // process name. Loopback-only lookup, negligible overhead.
+      find_process: true,
+    } as NonNullable<typeof config.route>);
   }
   return { json: JSON.stringify(config, null, 2), warnings };
 }
