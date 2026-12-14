@@ -10,6 +10,12 @@ import { encrypt, decrypt } from "../lib/crypto";
 import { randomUUID, randomPassword } from "../singbox/generate";
 import { shareLinkFor } from "../singbox/share";
 import { isExpired, userTag } from "../singbox/render";
+import {
+  reapplyServersForCredentials,
+  serversForInbounds,
+  serversForUser,
+  type ResyncSummary,
+} from "../lib/credential-resync";
 
 const userCreate = z.object({
   username: z.string().min(1).max(64),
@@ -32,6 +38,33 @@ async function newCredential(type: string): Promise<{ uuid?: string; password?: 
 
 export function userRoutes() {
   const routes = new Hono();
+
+  /**
+   * Sync every server that renders this user into its config. Credentials
+   * (and enable/disable) only take effect on the fleet once the server
+   * config is re-applied — skipping this left client and server holding
+   * different credentials (HYPE-99). Failures are surfaced so the UI can
+   * show "rotated locally, server resync failed" instead of a silent fork.
+   */
+  async function syncUserServers(userId: string, opts: {
+    actor: ReturnType<typeof actorFrom>;
+    reason: string;
+    ip: string | null;
+  }): Promise<ResyncSummary & { errors: string[] }> {
+    try {
+      const r = await reapplyServersForCredentials(serversForUser(userId), {
+        actor: opts.actor,
+        reason: opts.reason,
+        ip: opts.ip,
+      });
+      return {
+        ...r,
+        errors: r.results.filter((x) => !x.ok).map((x) => `${x.serverId}: ${x.error ?? "未知错误"}`),
+      };
+    } catch (e) {
+      return { serverIds: [], results: [], allOk: false, errors: [(e as Error).message] };
+    }
+  }
 
   // GET /api/users?serverId=... — users with per-membership share links
   routes.get("/", async (c) => {
@@ -139,7 +172,19 @@ export function userRoutes() {
       detail: `${row.username}${body.enabled !== undefined ? ` · ${row.enabled ? "启用" : "禁用"}` : ""}`, // 变更字段不携带凭证
       ip: c.req.header("x-forwarded-for") ?? null,
     });
-    return c.json(row);
+
+    // HYPE-99: enable/disable changes which memberships the render includes
+    // (render.ts skips disabled users) — the fleet must re-apply to match.
+    let resync: { ok: boolean; serverIds: string[]; errors: string[] } | undefined;
+    if (body.enabled !== undefined && body.enabled !== existing.enabled) {
+      const r = await syncUserServers(id, {
+        actor: actorFrom(c),
+        reason: `用户 ${row.username} ${row.enabled ? "启用" : "禁用"}`,
+        ip: c.req.header("x-forwarded-for") ?? null,
+      });
+      resync = { ok: r.allOk, serverIds: r.serverIds, errors: r.errors };
+    }
+    return c.json({ ...row, ...(resync ? { resync } : {}) });
   });
 
   routes.delete("/:id", async (c) => {
@@ -179,6 +224,7 @@ export function userRoutes() {
     const existing = db.select().from(userInbound).where(eq(userInbound.userId, userId)).all();
     const existingInboundIds = new Set(existing.map((e) => e.inboundId));
 
+    let added = 0;
     for (const inb of target) {
       if (!existingInboundIds.has(inb.id)) {
         db.insert(userInbound).values({
@@ -187,11 +233,14 @@ export function userRoutes() {
           inboundId: inb.id,
           credential: encrypt(JSON.stringify(await newCredential(inb.type))),
         }).run();
+        added += 1;
       }
     }
+    let removed = 0;
     for (const row of existing) {
       if (!inboundIds.includes(row.inboundId)) {
         db.delete(userInbound).where(eq(userInbound.id, row.id)).run();
+        removed += 1;
       }
     }
     recordAudit({
@@ -201,7 +250,21 @@ export function userRoutes() {
       detail: `入站关联变更为 [${inboundIds.join(", ") || "无"}]（新增自动生成凭证）`,
       ip: c.req.header("x-forwarded-for") ?? null,
     });
-    return c.json({ ok: true });
+
+    // HYPE-99: newly added memberships carry fresh credentials the server
+    // side has never seen — sync the hosting servers before answering.
+    let resync: { ok: boolean; serverIds: string[]; errors: string[] } | undefined;
+    if (added > 0) {
+      const r = await reapplyServersForCredentials(serversForInbounds(
+        target.filter((inb) => !existingInboundIds.has(inb.id)).map((inb) => inb.id),
+      ), {
+        actor: actorFrom(c),
+        reason: `用户 ${user.username} 新增 ${added} 个入站关联`,
+        ip: c.req.header("x-forwarded-for") ?? null,
+      });
+      resync = { ok: r.allOk, serverIds: r.serverIds, errors: r.results.filter((x) => !x.ok).map((x) => `${x.serverId}: ${x.error ?? "未知错误"}`) };
+    }
+    return c.json({ ok: true, ...(resync ? { resync } : {}) });
   });
 
   // GET /:id/share — all share links for this user
@@ -258,7 +321,18 @@ export function userRoutes() {
       detail: `轮换 ${user.username} 在入站 ${inb.tag} 的凭证`,
       ip: c.req.header("x-forwarded-for") ?? null,
     });
-    return c.json({ ok: true });
+
+    // HYPE-99: the server hosting this inbound still runs the old credential;
+    // re-apply its config right away so client and server never diverge.
+    const resync = await syncUserServers(userId, {
+      actor: actorFrom(c),
+      reason: `轮换用户 ${user.username} 在 ${inb.tag} 的凭证`,
+      ip: c.req.header("x-forwarded-for") ?? null,
+    });
+    return c.json({
+      ok: true,
+      resync: { ok: resync.allOk, serverIds: resync.serverIds, errors: resync.errors },
+    });
   });
 
   return routes;
