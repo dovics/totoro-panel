@@ -48,6 +48,25 @@ describe("auth guard", () => {
   });
 });
 
+describe("version reporting", () => {
+  test("GET /api/version is public and returns a version string", async () => {
+    const res = await app.request("http://localhost/api/version");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { version: string };
+    expect(body.version).toBeTruthy();
+    expect(typeof body.version).toBe("string");
+  });
+
+  test("GET /api/platform-info carries version alongside runtime info (authed)", async () => {
+    const res = await api("GET", "/api/platform-info");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { version: string; node: string; uptimeSec: number };
+    expect(body.version).toBeTruthy();
+    expect(body.node).toContain("-");
+    expect(typeof body.uptimeSec).toBe("number");
+  });
+});
+
 describe("inbound & user CRUD", () => {
   test("create vless inbound, create user, list, delete", async () => {
     const created = await api("POST", "/api/inbounds", {

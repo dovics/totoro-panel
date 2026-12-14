@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type AuditEntry, type DashboardLiveRow, type TrafficOverviewRow } from "../api";
 import { fmtBytes, fmtRate } from "./LiveConnections";
 
-type PlatformInfo = { node: string; bun: string | null; uptimeSec: number };
+type PlatformInfo = { version: string; node: string; bun: string | null; uptimeSec: number };
 
 const TUNNEL_LABEL: Record<string, { cls: string; text: string }> = {
   connected: { cls: "badge-green", text: "监控中" },
@@ -191,6 +191,7 @@ export default function DashboardPage() {
         <div className="card">
           <h2 className="mb-2 text-sm font-medium text-zinc-300">面板信息</h2>
           <dl className="space-y-1 text-xs text-zinc-500">
+            <div className="flex justify-between"><dt>版本</dt><dd className="font-mono text-zinc-300">{platform?.version ?? "-"}</dd></div>
             <div className="flex justify-between"><dt>运行时</dt><dd className="font-mono">{platform ? `${platform.node} · Bun ${platform.bun ?? "?"}` : "-"}</dd></div>
             <div className="flex justify-between"><dt>进程运行时长</dt><dd className="font-mono">{platform ? `${Math.floor(platform.uptimeSec / 60)} 分 ${platform.uptimeSec % 60} 秒` : "-"}</dd></div>
             <div className="flex justify-between"><dt>架构</dt><dd>内网面板 · SSH 远程运维</dd></div>

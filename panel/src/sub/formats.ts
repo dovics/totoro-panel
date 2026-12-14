@@ -109,17 +109,41 @@ export function userInfoHeaderValue(user: UserInfo): string {
 
 // ---------- node naming ------------------------------------------------------
 
-/** Stable, human-readable node name: "<inbound tag>-<username>". */
+/**
+ * Stable, human-readable node name: "<inbound tag>-<username>".
+ * Inbound tags are only unique per server, so a user linked to same-tagged
+ * inbounds on two servers would produce identical names and — in sing-box
+ * clients — a fatal "duplicate outbound tag" error. Use {@link nodeNameUnique}
+ * with the caller's dedup set when rendering a list of nodes.
+ */
 function nodeName(inb: Inbound, username: string): string {
   return `${inb.tag}-${username}`;
+}
+
+/**
+ * Duplicate-safe variant of {@link nodeName}: if the name is already in
+ * `taken`, a numeric suffix (-2, -3…) is appended until unique; the
+ * chosen name is added to the set.
+ */
+export function nodeNameUnique(inb: Inbound, username: string, taken: Set<string>): string {
+  const base = nodeName(inb, username);
+  if (!taken.has(base)) {
+    taken.add(base);
+    return base;
+  }
+  let n = 2;
+  while (taken.has(`${base}-${n}`)) n++;
+  const name = `${base}-${n}`;
+  taken.add(name);
+  return name;
 }
 
 // ---------- v2ray share URIs --------------------------------------------------
 
 /** vless:// / hysteria2:// URI, same syntax as the per-inbound share links. */
-export function v2rayUri(node: SubNodeInput): string | null {
+export function v2rayUri(node: SubNodeInput, taken?: Set<string>): string | null {
   const { inbound: inb, credential, host, username } = node;
-  const frag = encodeURIComponent(nodeName(inb, username));
+  const frag = encodeURIComponent(taken ? nodeNameUnique(inb, username, taken) : nodeName(inb, username));
   if (inb.type === "vless") {
     if (!credential.uuid) return null;
     const cfg = (inb.config ?? {}) as VlessConfig;
@@ -153,8 +177,14 @@ export function v2rayUri(node: SubNodeInput): string | null {
 
 /** base64(URIs joined by \n) — the v2rayNG / Shadowrocket "subscription" flavor. */
 export function renderV2ray(payload: SubPayload): { body: string; contentType: string } {
+  const taken = new Set<string>();
   const uris = payload.nodes
-    .map((n) => v2rayUri(n))
+    .map((n) => {
+      const uri = v2rayUri(n, taken);
+      if (!uri) return null;
+      // v2rayUri registers the chosen fragment in `taken`
+      return uri;
+    })
     .filter((u): u is string => !!u);
   const body = Buffer.from(uris.join("\n"), "utf8").toString("base64");
   return { body, contentType: "text/plain; charset=utf-8" };
@@ -177,9 +207,9 @@ function yamlListIndent(key: string, items: unknown[], indent: string): string[]
 }
 
 /** One proxy entry in Clash Meta YAML for a given node. */
-export function clashProxyBlock(node: SubNodeInput): Record<string, unknown> | null {
+export function clashProxyBlock(node: SubNodeInput, taken?: Set<string>): Record<string, unknown> | null {
   const { inbound: inb, credential, host, username } = node;
-  const name = nodeName(inb, username);
+  const name = taken ? nodeNameUnique(inb, username, taken) : nodeName(inb, username);
   if (inb.type === "vless") {
     if (!credential.uuid) return null;
     const cfg = (inb.config ?? {}) as VlessConfig;
@@ -248,8 +278,9 @@ function clashProxyYaml(proxy: Record<string, unknown>): string[] {
 }
 
 export function renderClash(payload: SubPayload, opts?: SubRouteOptions): { body: string; contentType: string } {
+  const taken = new Set<string>();
   const proxies = payload.nodes
-    .map((n) => clashProxyBlock(n))
+    .map((n) => clashProxyBlock(n, taken))
     .filter((p): p is Record<string, unknown> => !!p);
   const names = proxies.map((p) => String(p.name));
 
@@ -314,14 +345,15 @@ export function renderClash(payload: SubPayload, opts?: SubRouteOptions): { body
 
 // ---------- sing-box client JSON -----------------------------------------------
 
-export function singboxOutboundBlock(node: SubNodeInput): Record<string, unknown> | null {
+export function singboxOutboundBlock(node: SubNodeInput, taken?: Set<string>): Record<string, unknown> | null {
   const { inbound: inb, credential, host } = node;
+  const tag = taken ? nodeNameUnique(inb, node.username, taken) : nodeName(inb, node.username);
   if (inb.type === "vless") {
     if (!credential.uuid) return null;
     const cfg = (inb.config ?? {}) as VlessConfig;
     return {
       type: "vless",
-      tag: `${inb.tag}-${node.username}`,
+      tag,
       server: host,
       server_port: inb.listenPort,
       uuid: credential.uuid,
@@ -343,7 +375,7 @@ export function singboxOutboundBlock(node: SubNodeInput): Record<string, unknown
     const cfg = (inb.config ?? {}) as Hysteria2Config;
     return {
       type: "hysteria2",
-      tag: `${inb.tag}-${node.username}`,
+      tag,
       server: host,
       server_port: inb.listenPort,
       password: credential.password,
@@ -361,8 +393,9 @@ export function singboxOutboundBlock(node: SubNodeInput): Record<string, unknown
 export function renderSingbox(payload: SubPayload, opts?: SubRouteOptions): { body: string; contentType: string; warnings: string[] } {
   const outbounds: unknown[] = [];
   const tags: string[] = [];
+  const taken = new Set<string>();
   for (const node of payload.nodes) {
-    const outbound = singboxOutboundBlock(node);
+    const outbound = singboxOutboundBlock(node, taken);
     if (outbound) {
       outbounds.push(outbound);
       tags.push(String((outbound as { tag?: string }).tag));

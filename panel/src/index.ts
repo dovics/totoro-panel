@@ -34,6 +34,7 @@ import { addLogClient, removeLogClient, logClientCount, replayLog, clearLogHub }
 import { startLogCollectorSweep } from "./lib/logsupervisor";
 import { pruneLogs } from "./lib/logstore";
 import { localEgressRoutes } from "./routes/local-egress";
+import { panelVersion } from "./lib/version";
 
 export const app = new Hono<{
   Variables: { sessionToken: string };
@@ -59,6 +60,7 @@ const PUBLIC_API = new Set([
   "/api/auth/me",
   "/api/auth/status",
   "/api/auth/setup",
+  "/api/version",
 ]);
 
 app.use("/api/*", async (c, next) => {
@@ -166,11 +168,18 @@ export function handleWsUpgrade(req: Request, server: { upgrade(req: Request, op
 // --- platform info for the dashboard shell -------------------------------------
 app.get("/api/platform-info", (c) => {
   const info = {
+    version: panelVersion(),
     node: `${process.platform}-${process.arch}`,
     bun: typeof Bun !== "undefined" ? Bun.version : null,
     uptimeSec: Math.round(process.uptime()),
   };
   return c.json(info);
+});
+
+// --- public version probe (no auth): lets users/deploy scripts confirm which
+// build a running panel is on without leaking anything else -------------------
+app.get("/api/version", (c) => {
+  return c.json({ version: panelVersion() });
 });
 
 app.onError((err, c) => {
