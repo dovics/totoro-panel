@@ -4,7 +4,7 @@ import { api, type Inbound, type LocalEgressSettings, type LocalEgressStatus, ty
 type Msg = { kind: "ok" | "err" | "warn"; text: string } | null;
 
 /**
- * 本机出口 (HYPE-96): manage the panel machine's own mixed (HTTP+SOCKS)
+ * 本机代理 (HYPE-96): manage the panel machine's own mixed (HTTP+SOCKS)
  * ingress on the local sing-box instance, chained to a remote node.
  */
 export default function EgressPage() {
@@ -119,7 +119,7 @@ export default function EgressPage() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold">本机出口</h1>
+      <h1 className="text-lg font-semibold">本机代理</h1>
       <p className="max-w-3xl text-sm text-zinc-500">
         在本机 sing-box 实例上开放一个 HTTP + SOCKS 混合入站（127.0.0.1:端口），并把流量转发到所选远端节点
         （VLESS+Reality / Hysteria2）。本机脚本设置 <code className="text-zinc-400">http_proxy=http://127.0.0.1:端口</code>{" "}
@@ -138,7 +138,7 @@ export default function EgressPage() {
               onChange={(e) => setEnabled(e.target.checked)}
             />
             <label htmlFor="egress-enabled" className="text-sm text-zinc-300">
-              启用本机出口
+              启用本机代理
             </label>
           </div>
           <div className="grid grid-cols-3 gap-2">

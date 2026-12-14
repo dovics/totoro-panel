@@ -256,7 +256,7 @@ export function renderConfig(input: {
     const chainTag = typeof chainOut?.tag === "string" ? chainOut.tag : null;
     if (!chainOut || !chainTag) {
       warnings.push(
-        "本机出口未配置可用的链路目标，已降级为 direct（检查链路服务器/节点是否可用）",
+        "本机代理未配置可用的链路目标，已降级为 direct（检查链路服务器/节点是否可用）",
       );
       config.outbounds = [
         { type: "selector", tag: "EGRESS", outbounds: ["direct"], default: "direct" },

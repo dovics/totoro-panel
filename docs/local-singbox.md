@@ -3,7 +3,7 @@
 面板在本机运行 sing-box 的两个场景：
 
 1. **apply 管线**：每次应用配置前跑 `sing-box check` 校验候选配置
-2. **本机出口（mixed 端口）**：supervisor 直接 spawn `sing-box run` 作为子进程
+2. **本机代理（mixed 端口）**：supervisor 直接 spawn `sing-box run` 作为子进程
 
 ## 二进制解析顺序（`panel/src/singbox/binary.ts`）
 
@@ -40,7 +40,7 @@ bun run test:local   # 等价于 TOTORO_SINGBOX_BIN=../tools/sing-box/sing-box.e
 sha256 校验）到 `/usr/local/bin/sing-box`，并把 `TOTORO_SINGBOX_BIN` 指向它。
 容器内无需额外配置。
 
-从宿主机使用本机出口（mixed 端口）时注意：
+从宿主机使用本机代理（mixed 端口）时注意：
 
 - 容器内的 `127.0.0.1` 是容器自己，宿主机脚本连不到；在面板设置里把
   listenHost 改为 `0.0.0.0`
