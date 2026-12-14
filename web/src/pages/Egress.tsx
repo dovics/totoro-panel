@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type Inbound, type LocalEgressSettings, type LocalEgressStatus, type Server } from "../api";
+import LocalProxyInsights from "./LocalProxyInsights";
 
 type Msg = { kind: "ok" | "err" | "warn"; text: string } | null;
 
 /**
- * 本机出口 (HYPE-96): manage the panel machine's own mixed (HTTP+SOCKS)
+ * 本机代理 (HYPE-96): manage the panel machine's own mixed (HTTP+SOCKS)
  * ingress on the local sing-box instance, chained to a remote node.
  */
 export default function EgressPage() {
@@ -117,9 +118,15 @@ export default function EgressPage() {
 
   const selectedServer = servers.find((s) => s.id === chainServerId);
 
+  // HYPE-101: while the local sing-box is running the form is read-only —
+  // changing settings would restart the process mid-flight and break live
+  // proxying. The stop button below stays enabled so the user can always
+  // get back to an editable state (no deadlock).
+  const formLocked = !!status?.running;
+
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold">本机出口</h1>
+      <h1 className="text-lg font-semibold">本机代理</h1>
       <p className="max-w-3xl text-sm text-zinc-500">
         在本机 sing-box 实例上开放一个 HTTP + SOCKS 混合入站（127.0.0.1:端口），并把流量转发到所选远端节点
         （VLESS+Reality / Hysteria2）。本机脚本设置 <code className="text-zinc-400">http_proxy=http://127.0.0.1:端口</code>{" "}
@@ -128,27 +135,33 @@ export default function EgressPage() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <form className="card space-y-3" onSubmit={save}>
-          <h2 className="text-sm font-medium text-zinc-300">出口设置</h2>
+          <h2 className="text-sm font-medium text-zinc-300">代理设置</h2>
+          {formLocked && (
+            <div className="rounded-lg bg-amber-950/40 p-2 text-xs text-amber-300">
+              本机 sing-box 正在运行：停止后才能修改设置。
+            </div>
+          )}
           <div className="flex items-center gap-2">
             <input
               id="egress-enabled"
               type="checkbox"
               className="h-4 w-4"
               checked={enabled}
+              disabled={formLocked}
               onChange={(e) => setEnabled(e.target.checked)}
             />
             <label htmlFor="egress-enabled" className="text-sm text-zinc-300">
-              启用本机出口
+              启用本机代理
             </label>
           </div>
           <div className="grid grid-cols-3 gap-2">
             <div>
               <label className="label">监听地址</label>
-              <input className="input" value={listenHost} onChange={(e) => setListenHost(e.target.value)} placeholder="127.0.0.1" />
+              <input className="input" value={listenHost} disabled={formLocked} onChange={(e) => setListenHost(e.target.value)} placeholder="127.0.0.1" />
             </div>
             <div>
               <label className="label">监听端口</label>
-              <input className="input" type="number" min={1} max={65535} value={port} onChange={(e) => setPort(e.target.value)} />
+              <input className="input" type="number" min={1} max={65535} value={port} disabled={formLocked} onChange={(e) => setPort(e.target.value)} />
             </div>
             <div>
               <label className="label">回退出站</label>
@@ -158,7 +171,7 @@ export default function EgressPage() {
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="label">认证用户名（可选）</label>
-              <input className="input" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="留空 = 无认证" />
+              <input className="input" value={username} disabled={formLocked} onChange={(e) => setUsername(e.target.value)} placeholder="留空 = 无认证" />
             </div>
             <div>
               <label className="label">
@@ -168,6 +181,7 @@ export default function EgressPage() {
                 className="input"
                 type="password"
                 value={password}
+                disabled={formLocked}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={cfg?.auth.hasPassword ? "••••••••" : "留空 = 无认证"}
               />
@@ -176,7 +190,12 @@ export default function EgressPage() {
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="label">链路服务器</label>
-              <select className="input" value={chainServerId} onChange={(e) => { setChainServerId(e.target.value); setChainInboundId(""); }}>
+              <select
+                className="input"
+                value={chainServerId}
+                disabled={formLocked}
+                onChange={(e) => { setChainServerId(e.target.value); setChainInboundId(""); }}
+              >
                 <option value="">（不链路，仅直连）</option>
                 {servers.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -191,7 +210,7 @@ export default function EgressPage() {
                 className="input"
                 value={chainInboundId}
                 onChange={(e) => setChainInboundId(e.target.value)}
-                disabled={!chainServerId}
+                disabled={!chainServerId || formLocked}
               >
                 <option value="">{chainServerId ? "选择节点…" : "先选择服务器"}</option>
                 {(inbounds[chainServerId] ?? []).map((inb) => (
@@ -213,8 +232,8 @@ export default function EgressPage() {
             </div>
           )}
           <div className="flex items-center gap-2">
-            <button className="btn-primary" disabled={busy}>
-              {busy ? "应用中…" : "保存并应用"}
+            <button className="btn-primary" disabled={busy || formLocked}>
+              {busy ? "应用中…" : formLocked ? "运行中，停止后可修改" : "保存并应用"}
             </button>
             <span className="text-xs text-zinc-600">保存即走标准 apply 流水线，失败不影响现有配置。</span>
           </div>
@@ -265,7 +284,7 @@ export default function EgressPage() {
             <div className="text-sm text-zinc-500">加载中…</div>
           )}
           <div className="flex gap-2 pt-1">
-            <button className="btn-ghost" disabled={busy} onClick={() => lifecycle("start")}>
+            <button className="btn-ghost" disabled={busy || formLocked} onClick={() => lifecycle("start")}>
               启动本机 sing-box
             </button>
             <button className="btn-ghost" disabled={busy} onClick={() => lifecycle("stop")}>
@@ -273,10 +292,17 @@ export default function EgressPage() {
             </button>
           </div>
           <p className="text-xs text-zinc-600">
+            停止本机 sing-box 后即可修改上方设置；保存并应用会重新启动。
+          </p>
+          <p className="text-xs text-zinc-600">
             使用示例（PowerShell）：<code className="text-zinc-500">$env:HTTPS_PROXY="http://127.0.0.1:{cfg?.port ?? 2080}"</code>
           </p>
         </div>
       </div>
+
+      {status?.running && (
+        <LocalProxyInsights />
+      )}
     </div>
   );
 }
