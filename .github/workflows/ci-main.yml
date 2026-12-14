@@ -8,7 +8,10 @@ on:
 # Build the deployable panel image on every push to main.
 # - Always: typecheck + tests + docker build (build validation)
 # - On main registry pushes (default): also push the image to GHCR
-#   ghcr.io/<owner>/<repo>:latest + sha tag
+#   ghcr.io/<owner>/<repo>:latest + :<PANEL_VERSION> + :<commit sha>
+#
+# PANEL_VERSION here must match panel/src/lib/version.ts so the image tag
+# and GET /api/version stay in sync (e.g. 0.4.0 tag ↔ "0.4.0+<sha>").
 #
 # No secrets configuration needed: GITHUB_TOKEN grants GHCR write access
 # when the workflow has `packages: write` permission.
@@ -19,6 +22,8 @@ permissions:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
+  # keep in sync with panel/src/lib/version.ts PANEL_VERSION
+  PANEL_VERSION: 0.4.0
   TOTORO_SINGBOX_BIN: /usr/local/bin/sing-box
 
 jobs:
@@ -66,6 +71,9 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
+            # semver matching /api/version (panel/src/lib/version.ts PANEL_VERSION)
+            type=raw,value=${{ env.PANEL_VERSION }}
+            # full commit sha — same suffix /api/version reports as PANEL_VERSION+<sha>
             type=sha,format=long,prefix=
 
       - name: Build and push image
