@@ -71,7 +71,10 @@ jobs:
         run: |
           set -e
           # single source of truth: panel/src/lib/version.ts PANEL_VERSION
-          v=$(grep -oP 'PANEL_VERSION = "\K[^"]+' panel/src/lib/version.ts)
+          # (sed, not grep -P: portable, and no-match exits 0 so we see the
+          # actual value instead of silently failing)
+          v=$(sed -n 's/^export const PANEL_VERSION = "\([^"]*\)";/\1/p' panel/src/lib/version.ts)
+          if [ -z "$v" ]; then echo "::error::could not read PANEL_VERSION from panel/src/lib/version.ts"; exit 1; fi
           echo "PANEL_VERSION=$v" >> "$GITHUB_OUTPUT"
           echo "panel version: $v"
 
@@ -132,7 +135,8 @@ jobs:
             if [ "$code" = "200" ]; then
               echo "panel is up (HTTP $code)"
               # version consistency: /api/version must be PANEL_VERSION+<this sha>
-              ver=$(curl -s http://127.0.0.1:5800/api/version | grep -oP '"version":"\\K[^"]+')
+              # (sed extraction: portable across runners, unlike grep -oP '\K')
+              ver=$(curl -s http://127.0.0.1:5800/api/version | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
               echo "image reports version: $ver"
               expected="${{ steps.version.outputs.PANEL_VERSION }}+${{ github.sha }}"
               if [ "$ver" != "$expected" ]; then
