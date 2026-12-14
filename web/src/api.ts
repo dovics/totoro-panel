@@ -332,6 +332,9 @@ export type SubProfile = {
   updatedAt: string;
 };
 
+export const SUB_FORMATS = ["clash", "singbox", "v2ray"] as const;
+export type SubFormat = (typeof SUB_FORMATS)[number];
+
 export type SubTokenRow = {
   id: string;
   userId: string;

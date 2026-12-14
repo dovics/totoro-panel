@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type SubProfile, type SubRouteRule, type SubTokenRow } from "../api";
+import { api, type SubFormat, type SubProfile, type SubRouteRule, type SubTokenRow } from "../api";
 
 /**
  * Subscription management (HYPE-89) + route profile editor (HYPE-95).
@@ -296,6 +296,10 @@ export default function SubsPage() {
     setTimeout(() => setCopied(""), 1500);
   };
 
+  /** Append ?target=<format> unless "auto" (server sniffs the client UA). */
+  const withTarget = (subUrl: string, target: SubFormat | "auto") =>
+    target === "auto" ? subUrl : `${subUrl}${subUrl.includes("?") ? "&" : "?"}target=${target}`;
+
   const fetchQr = async (t: SubTokenRow, mode: "singbox" | "url"): Promise<string | null> => {
     // the QR endpoint decrypts the stored token; legacy hash-only rows
     // (created before encrypted storage) must be rotated once to recover
@@ -590,14 +594,30 @@ export default function SubsPage() {
                   </select>
                 </label>
                 <div className="flex gap-2">
-                  {t.subUrl ? (
-                    <button className="btn-ghost" onClick={() => copy(t.subUrl!, `sub-${t.id}`)}>
-                      {copied === `sub-${t.id}` ? "已复制" : "复制链接"}
-                    </button>
-                  ) : (
-                    <span className="text-xs text-zinc-500" title="旧版 token 未存明文，重置一次即可恢复链接与二维码">
-                      链接不可用
-                    </span>
+                  {t.subUrl && (
+                    <label className="flex items-center gap-1 text-xs text-zinc-400">
+                      复制
+                      <select
+                        className="input !w-28 !py-1"
+                        value=""
+                        onChange={(e) => {
+                          const target = e.target.value as SubFormat;
+                          if (!target) return;
+                          copy(withTarget(t.subUrl!, target), `sub-${target}-${t.id}`);
+                          // snap back to the placeholder so the same format
+                          // can be copied again immediately
+                          e.target.value = "";
+                        }}
+                      >
+                        <option value="" disabled>
+                          链接格式…
+                        </option>
+                        <option value="auto">自动（UA 识别）</option>
+                        <option value="clash">Clash（YAML）</option>
+                        <option value="singbox">sing-box（JSON）</option>
+                        <option value="v2ray">v2ray（URI 列表）</option>
+                      </select>
+                    </label>
                   )}
                   <button className="btn-ghost" onClick={() => showQr(t)}>
                     二维码
