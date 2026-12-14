@@ -107,7 +107,7 @@ export default function SubsPage() {
       const [pf, tk, us] = await Promise.all([
         api.subProfiles(),
         api.subTokens(),
-        api.users("local"),
+        api.users(""), // "" = all instances
       ]);
       setProfiles(pf.profiles);
       setTokens(tk.tokens);

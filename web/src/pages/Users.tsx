@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type Inbound, type ProxyUser } from "../api";
+import { api, type Inbound, type ProxyUser, type Server } from "../api";
 
 /** Loopback addresses that can never work in a client subscription. */
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -19,6 +19,7 @@ function fmtBytes(n: number): string {
 export default function UsersPage() {
   const [users, setUsers] = useState<ProxyUser[]>([]);
   const [inbounds, setInbounds] = useState<Inbound[]>([]);
+  const [servers, setServers] = useState<Server[]>([]);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<ProxyUser | null>(null);
@@ -36,9 +37,11 @@ export default function UsersPage() {
 
   const refresh = useCallback(async () => {
     try {
-      const [u, i] = await Promise.all([api.users("local"), api.inbounds("local")]);
+      // "" = all instances: users may hold memberships on any server
+      const [u, i, s] = await Promise.all([api.users(""), api.inbounds(""), api.servers()]);
       setUsers(u);
       setInbounds(i);
+      setServers(s);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -254,7 +257,7 @@ export default function UsersPage() {
                   />
                   {inb.tag}
                   <span className="text-xs text-zinc-500">
-                    {inb.type === "vless" ? "VLESS" : "HY2"}:{inb.listenPort}
+                    {servers.find((s) => s.id === inb.serverId)?.name ?? inb.serverId} · {inb.type === "vless" ? "VLESS" : "HY2"}:{inb.listenPort}
                   </span>
                 </label>
               ))}
