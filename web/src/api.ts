@@ -717,7 +717,11 @@ export const api = {
   setUserInbounds: (id: string, inboundIds: string[]) =>
     req<{ ok: boolean }>("PUT", `/api/users/${id}/inbounds`, { inboundIds }),
   rotate: (userId: string, inboundId: string) =>
-    req<{ ok: boolean }>("POST", `/api/users/${userId}/rotate/${inboundId}`),
+    req<{
+      ok: boolean;
+      /** HYPE-99: result of the server config resync triggered by the rotation. */
+      resync?: { ok: boolean; serverIds: string[]; errors: string[] };
+    }>("POST", `/api/users/${userId}/rotate/${inboundId}`),
 
   // traffic stats & quota (stage 6)
   trafficOverview: () =>

@@ -34,6 +34,8 @@ export default function UsersPage() {
   const [expiresAt, setExpiresAt] = useState("");
   const [selectedInbounds, setSelectedInbounds] = useState<string[]>([]);
   const [formError, setFormError] = useState("");
+  /** Result of the server resync that follows a credential rotation (HYPE-99). */
+  const [rotateNote, setRotateNote] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -134,7 +136,19 @@ export default function UsersPage() {
 
   const rotate = async (u: ProxyUser, inboundId: string) => {
     if (!confirm("确认重新生成该凭证？旧凭证立即失效。")) return;
-    await api.rotate(u.id, inboundId);
+    setRotateNote(null);
+    const res = await api.rotate(u.id, inboundId);
+    const r = res.resync;
+    if (!r) {
+      setRotateNote({ kind: "ok", text: "凭证已重新生成。" });
+    } else if (r.ok) {
+      setRotateNote({ kind: "ok", text: `凭证已重新生成，并已自动重新下发到 ${r.serverIds.length} 台服务器：${r.serverIds.join("、")}。` });
+    } else {
+      setRotateNote({
+        kind: "err",
+        text: `凭证已重新生成，但服务端配置重下发失败（${r.errors.join("；")}）。该服务器仍运行旧凭证，链路会认证失败——请到服务器页手动重新下发。`,
+      });
+    }
     refresh();
   };
 
@@ -159,6 +173,12 @@ export default function UsersPage() {
       </div>
 
       {error && <div className="card text-sm text-red-400">{error}</div>}
+
+      {rotateNote && (
+        <div className={`card text-sm ${rotateNote.kind === "ok" ? "text-emerald-400" : "text-red-400"}`}>
+          {rotateNote.text}
+        </div>
+      )}
 
       {showForm && (
         <form onSubmit={submit} className="card space-y-4">
