@@ -10,6 +10,7 @@ import {
   configState,
   configRevisions,
   auditLogs,
+  settings,
 } from "../src/db/schema";
 import { eq } from "drizzle-orm";
 import { encrypt } from "../src/lib/crypto";
@@ -96,6 +97,52 @@ describe("credential resync helpers", () => {
     // both helpers dedupe inbounds hosted on the same server
     const inbA2 = seedInbound("srv-a", "vless-a2", 9003);
     expect(serversForInbounds([inbA, inbA2])).toEqual(["srv-a"]);
+  });
+
+  test("serversForUser includes the local instance when the user's credential drives the egress chain", () => {
+    const db = getDb();
+    // enable egress chained to srv-b's inbound; its only member is resync-user
+    db.insert(settings).values({
+      key: "local_egress",
+      value: JSON.stringify({
+        enabled: true,
+        listenHost: "127.0.0.1",
+        port: 2089,
+        auth: { username: "", password: "" },
+        chainServerId: "srv-b",
+        chainInboundId: db.select().from(inbounds).all().find((i) => i.serverId === "srv-b")!.id,
+        fallback: "direct",
+      }),
+      updatedAt: new Date().toISOString(),
+    }).onConflictDoUpdate({ target: settings.key, set: { value: JSON.stringify({
+      enabled: true,
+      listenHost: "127.0.0.1",
+      port: 2089,
+      auth: { username: "", password: "" },
+      chainServerId: "srv-b",
+      chainInboundId: db.select().from(inbounds).all().find((i) => i.serverId === "srv-b")!.id,
+      fallback: "direct",
+    }), updatedAt: new Date().toISOString() } }).run();
+
+    const chainUser = db.select().from(users).all().find((u) => u.username === "resync-user")!;
+    const ids = serversForUser(chainUser.id);
+    expect(ids).toContain("local");
+    expect(ids).toContain("srv-b");
+    // a different user is NOT affected by the egress chain
+    const other = newId();
+    db.insert(users).values({ id: other, username: "not-chain-user", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }).run();
+    expect(serversForUser(other)).not.toContain("local");
+
+    // cleanup: disable egress again
+    db.update(settings).set({ value: JSON.stringify({
+      enabled: false,
+      listenHost: "127.0.0.1",
+      port: 2080,
+      auth: { username: "", password: "" },
+      chainServerId: null,
+      chainInboundId: null,
+      fallback: "direct",
+    }) }).where(eq(settings.key, "local_egress")).run();
   });
 });
 

@@ -41,7 +41,7 @@ export function serversForUser(userId: string): string[] {
       .filter((l) => l.userId === userId)
       .map((l) => l.inboundId),
   );
-  return [
+  const serverIds = [
     ...new Set(
       db
         .select()
@@ -51,6 +51,25 @@ export function serversForUser(userId: string): string[] {
         .map((i) => i.serverId),
     ),
   ];
+  // HYPE-99: the local egress chain outbound embeds one member's credential
+  // (same source as share links). When THIS user is the chain's credential,
+  // the panel's own local instance must also be re-applied or its chain
+  // keeps authenticating with the old secret.
+  try {
+    const { getLocalEgress } = require("./egress") as typeof import("./egress");
+    const { resolveEgressChain, LOCAL_SERVER_ID } = require("../singbox/egress") as typeof import("../singbox/egress");
+    const egress = getLocalEgress();
+    if (egress.enabled && egress.chainServerId) {
+      const chain = resolveEgressChain(egress);
+      if (chain.ok && chain.userId === userId && !serverIds.includes(LOCAL_SERVER_ID)) {
+        serverIds.push(LOCAL_SERVER_ID);
+      }
+    }
+  } catch {
+    // egress module unavailable (e.g. early bootstrap) — membership-based
+    // resolution above is still correct for the non-egress case
+  }
+  return serverIds;
 }
 
 /** Servers that host any of the given inbounds (deduped, order stable). */

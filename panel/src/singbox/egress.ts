@@ -14,7 +14,8 @@ import type { LocalEgressConfig } from "../lib/egress";
  */
 
 export type EgressChainResolution =
-  | { ok: true; outbound: Record<string, unknown> }
+  | { ok: true; outbound: Record<string, unknown>; /** Proxy user whose credential the chain carries. */
+      userId: string }
   | { ok: false; reason: string };
 
 /** sing-box mixed inbound tag used for the local egress. */
@@ -78,7 +79,7 @@ export function resolveEgressChain(egress: LocalEgressConfig): EgressChainResolu
   if (!outbound) {
     return { ok: false, reason: `节点 ${inb.tag} 缺少可用的客户端凭证（uuid/password）` };
   }
-  return { ok: true, outbound };
+  return { ok: true, outbound, userId: chosen.link.userId };
 }
 
 /** True when no other listener holds the port (try-bind probe). */
