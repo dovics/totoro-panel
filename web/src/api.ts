@@ -288,6 +288,22 @@ export type DashboardLiveRow = {
   onlineDevices: number;
 };
 
+/**
+ * Local proxy status for the dashboard card (HYPE-104): supervisor state
+ * (from /api/local-egress/status) joined with the local instance's live
+ * connection snapshot (fetched from its loopback Clash API).
+ */
+export type LocalLiveStatus = {
+  status: LocalEgressStatus;
+  live: {
+    fetchedAt: string;
+    upBps: number;
+    downBps: number;
+    activeConns: number;
+    onlineDevices: number;
+  } | null;
+};
+
 export type ConfigRevisionMeta = {
   rev: number;
   kind: "apply" | "rollback" | "import";
@@ -696,6 +712,7 @@ export const api = {
     req<{ ok: boolean }>("DELETE", `/api/servers/${serverId}/clash/connections/${connId}`),
   dashboardLive: () =>
     req<{ servers: DashboardLiveRow[]; fetchedAt: string }>("GET", `/api/dashboard-live`),
+  localLive: () => req<LocalLiveStatus>("GET", `/api/local-live`),
 
   // inbounds (consumed by M2a-2 pages); pass "" for all instances
   inbounds: (serverId: string) =>
