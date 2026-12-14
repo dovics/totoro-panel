@@ -3,15 +3,19 @@ name: Build main image
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
-# Build the deployable panel image on every push to main.
+# Build the deployable panel image on every push to main (and on v* tags).
 # - Always: typecheck + tests + docker build (build validation)
 # - On main registry pushes (default): also push the image to GHCR
 #   ghcr.io/<owner>/<repo>:latest + :<PANEL_VERSION> + :<commit sha>
 #
-# PANEL_VERSION here must match panel/src/lib/version.ts so the image tag
-# and GET /api/version stay in sync (e.g. 0.4.0 tag ↔ "0.4.0+<sha>").
+# Version source of truth: panel/src/lib/version.ts PANEL_VERSION, cross-
+# checked against any v<semver> git tag (release flow: bump PANEL_VERSION,
+# tag vX.Y.Z on the release commit, push). The GIT_SHA build-arg is baked
+# into the binary, so the image's sha tag equals the suffix of
+# GET /api/version exactly: tag 0.4.0 ↔ tag <sha> ↔ version "0.4.0+<sha>".
 #
 # No secrets configuration needed: GITHUB_TOKEN grants GHCR write access
 # when the workflow has `packages: write` permission.
@@ -22,8 +26,6 @@ permissions:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
-  # keep in sync with panel/src/lib/version.ts PANEL_VERSION
-  PANEL_VERSION: 0.4.0
   TOTORO_SINGBOX_BIN: /usr/local/bin/sing-box
 
 jobs:
@@ -64,6 +66,28 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Read panel version
+        id: version
+        run: |
+          set -e
+          # single source of truth: panel/src/lib/version.ts PANEL_VERSION
+          v=$(grep -oP 'PANEL_VERSION = "\K[^"]+' panel/src/lib/version.ts)
+          echo "PANEL_VERSION=$v" >> "$GITHUB_OUTPUT"
+          echo "panel version: $v"
+
+      - name: Verify release tag (when present)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -e
+          # a v-prefixed tag must match the PANEL_VERSION baked in the source,
+          # otherwise the image tag and /api/version would silently disagree
+          tag="${GITHUB_REF#refs/tags/v}"
+          want="${{ steps.version.outputs.PANEL_VERSION }}"
+          if [ "$tag" != "$want" ]; then
+            echo "::error::git tag v$tag != PANEL_VERSION $want in panel/src/lib/version.ts — bump one of them"
+            exit 1
+          fi
+
       - name: Docker metadata
         id: meta
         uses: docker/metadata-action@v5
@@ -71,9 +95,12 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
-            # semver matching /api/version (panel/src/lib/version.ts PANEL_VERSION)
-            type=raw,value=${{ env.PANEL_VERSION }}
-            # full commit sha — same suffix /api/version reports as PANEL_VERSION+<sha>
+            # semver read from panel/src/lib/version.ts (same value /api/version reports)
+            type=raw,value=${{ steps.version.outputs.PANEL_VERSION }}
+            # on a v<semver> release tag: also tag with the bare semver from the tag
+            type=match,pattern=v(.*),group=1
+            # full commit sha — baked into the binary as MANIFEST_VERSION, so
+            # this tag == the suffix of GET /api/version for this exact build
             type=sha,format=long,prefix=
 
       - name: Build and push image
@@ -87,6 +114,10 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # baked into the binary as MANIFEST_VERSION → /api/version suffix;
+          # equals the image's sha tag (metadata-action type=sha,format=long)
+          build-args: |
+            GIT_SHA=${{ github.sha }}
 
       - name: Smoke test (image starts and serves)
         run: |
@@ -100,6 +131,16 @@ jobs:
             code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5800/ || true)
             if [ "$code" = "200" ]; then
               echo "panel is up (HTTP $code)"
+              # version consistency: /api/version must be PANEL_VERSION+<this sha>
+              ver=$(curl -s http://127.0.0.1:5800/api/version | grep -oP '"version":"\\K[^"]+')
+              echo "image reports version: $ver"
+              expected="${{ steps.version.outputs.PANEL_VERSION }}+${{ github.sha }}"
+              if [ "$ver" != "$expected" ]; then
+                echo "version mismatch! expected $expected"
+                docker logs smoke || true
+                docker rm -f smoke
+                exit 1
+              fi
               docker rm -f smoke
               exit 0
             fi

@@ -110,6 +110,10 @@ bun install
 bun scripts/precompile.ts        # => dist/totoro-panel（Windows 为 .exe）
 ```
 
+版本号：编译时会自动把当前 git 短 SHA 烘进二进制，`GET /api/version`
+返回 `0.4.0+<sha>`（发布镜像则烘入完整 SHA，与镜像 tag 一致；非 git
+目录则只显示 `0.4.0`）。
+
 运行：
 
 ```bash

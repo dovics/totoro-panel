@@ -21,7 +21,11 @@ COPY web/ web/
 COPY panel/ panel/
 
 # build web/dist -> embed into panel/src/web-dist.ts -> bun --compile
-RUN bun scripts/precompile.ts
+# GIT_SHA is baked into the binary so /api/version reports 0.4.0+<sha>;
+# ci-main.yml passes it so the image's sha tag matches exactly (local
+# builds fall back to `git rev-parse` when the tree is a git checkout).
+ARG GIT_SHA=
+RUN if [ -n "$GIT_SHA" ]; then bun scripts/precompile.ts --git-sha "$GIT_SHA"; else bun scripts/precompile.ts; fi
 
 # Stage 2: fetch sing-box (arch via TARGETARCH, pinned version + checksum).
 # Update SINGBOX_VERSION together with panel/src/singbox/remote-deploy.ts
