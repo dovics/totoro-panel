@@ -308,7 +308,7 @@ export default function DashboardPage() {
         <div className="card">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="text-sm font-medium text-zinc-300">最近动态</h2>
-            <a href="#/audit" className="text-xs text-indigo-400 hover:underline">全部审计 →</a>
+            <a href="#/settings/audit" className="text-xs text-indigo-400 hover:underline">全部审计 →</a>
           </div>
           {audit.length === 0 ? (
             <div className="text-sm text-zinc-500">暂无记录。</div>

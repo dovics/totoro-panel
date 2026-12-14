@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type AuditPage } from "../api";
+import { api, type AuditPage } from "../../api";
 
 const PAGE_SIZE = 20;
 
@@ -30,7 +30,8 @@ function fmtAction(action: string): string {
   return action;
 }
 
-export default function AuditPageView() {
+/** Full audit trail with search (moved from the standalone 审计日志 page). */
+export default function AuditSection() {
   const [data, setData] = useState<AuditPage | null>(null);
   const [page, setPage] = useState(1);
   const [action, setAction] = useState("");
@@ -80,8 +81,6 @@ export default function AuditPageView() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold">审计日志</h1>
-
       <form className="card flex flex-wrap items-end gap-3" onSubmit={submit}>
         <div>
           <label className="label">操作类型</label>

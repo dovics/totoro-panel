@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type CollectorState, type LogEntry, type LogStatusReply, type StoredLog } from "../api";
+import { api, type CollectorState, type LogEntry, type LogStatusReply, type StoredLog } from "../../api";
 
 /**
- * Log viewer (M3-3): realtime sing-box log tail over WS with history
- * search (level / keyword / time range) and cursor paging into the
- * past. The tail keeps the newest lines pinned to the bottom while
- * paused mode freezes the view for reading.
+ * Log viewer (M3-3, now the 日志 tab inside Settings): realtime sing-box log
+ * tail over WS with history search (level / keyword / time range) and cursor
+ * paging into the past. The tail keeps the newest lines pinned to the bottom
+ * while paused mode freezes the view for reading.
  */
 
 const LEVELS = ["debug", "info", "warn", "error"] as const;
@@ -43,7 +43,7 @@ function fmtTime(iso: string): string {
 /** WS tail frame pushed by the panel (type:"log"). */
 type LogFrame = { type: "log"; serverId: string; entry: LogEntry };
 
-export default function LogsPage({ servers }: { servers: { id: string; name: string; type: string }[] }) {
+export default function LogsSection({ servers }: { servers: { id: string; name: string; type: string }[] }) {
   const [serverId, setServerId] = useState<string>("");
   const activeId = serverId || servers[0]?.id || "";
 
@@ -204,7 +204,7 @@ export default function LogsPage({ servers }: { servers: { id: string; name: str
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <h1 className="text-lg font-semibold">日志查看</h1>
+          <h2 className="text-sm font-medium text-zinc-300">日志查看</h2>
           <span className={badge.cls}>{badge.label}</span>
           {collector?.lastError && (
             <span className="truncate text-xs text-red-400" title={collector.lastError}>
