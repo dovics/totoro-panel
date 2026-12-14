@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS user_inbound (
   inbound_id TEXT NOT NULL REFERENCES inbounds(id) ON DELETE CASCADE,
   credential TEXT NOT NULL,
   created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
   UNIQUE(user_id, inbound_id)
 );
 

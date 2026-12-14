@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type AuditEntry, type DashboardLiveRow, type TrafficOverviewRow } from "../api";
+import { api, type AuditEntry, type ConfigDriftResponse, type DashboardLiveRow, type TrafficOverviewRow } from "../api";
 import { fmtBytes, fmtRate } from "./LiveConnections";
 
 type PlatformInfo = { version: string; node: string; bun: string | null; uptimeSec: number };
@@ -14,6 +14,7 @@ const TUNNEL_LABEL: Record<string, { cls: string; text: string }> = {
 export default function DashboardPage() {
   const [servers, setServers] = useState<{ id: string; name: string; type: string }[]>([]);
   const [states, setStates] = useState<Record<string, { running: boolean; status: string | null }>>({});
+  const [drift, setDrift] = useState<ConfigDriftResponse | null>(null);
   const [live, setLive] = useState<DashboardLiveRow[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [traffic, setTraffic] = useState<TrafficOverviewRow[]>([]);
@@ -52,6 +53,11 @@ export default function DashboardPage() {
         /* ignore */
       }
       try {
+        setDrift(await api.configDrift());
+      } catch {
+        /* best-effort */
+      }
+      try {
         setTraffic((await api.trafficOverview()).users ?? []);
       } catch {
         /* stats is best-effort */
@@ -73,6 +79,8 @@ export default function DashboardPage() {
   }, [refreshLive]);
 
   const sshCount = servers.filter((s) => s.type === "ssh").length;
+  const drifted = drift?.drifted ?? [];
+  const driftByServer = new Map((drift?.servers ?? []).map((d) => [d.serverId, d]));
   const totalUp = live.reduce((acc, s) => acc + s.upBps, 0);
   const totalDown = live.reduce((acc, s) => acc + s.downBps, 0);
   const onlineDevices = live.reduce((acc, s) => acc + s.onlineDevices, 0);
@@ -84,6 +92,31 @@ export default function DashboardPage() {
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold">仪表盘</h1>
+      {drifted.length > 0 && (
+        <div className="rounded-xl border border-red-900/60 bg-red-950/40 p-4">
+          <div className="text-sm font-medium text-red-300">
+            ⚠ {drifted.length} 台服务器的配置可能滞后于最新凭证变更
+          </div>
+          <p className="mt-1 text-xs text-red-400/80">
+            以下服务器上有用户的凭证在最近一次成功下发之后又被修改，正在运行的 sing-box 可能仍持有旧凭证，代理链路会认证失败。请进入服务器页重新下发配置。
+          </p>
+          <ul className="mt-2 space-y-1">
+            {drifted.map((d) => (
+              <li key={d.serverId} className="text-xs text-red-300">
+                <a href={`#/servers/${d.serverId}`} className="hover:underline">
+                  {d.serverName}
+                </a>{" "}
+                <span className="text-red-400/70">
+                  — 受影响节点：{d.affectedTags.join(", ")}；凭证变更时间{" "}
+                  {d.lastCredentialChange ? new Date(d.lastCredentialChange).toLocaleString("zh-CN", { hour12: false }) : "-"}
+                  {d.lastAppliedAt ? "，最后成功下发 " : "，从未成功下发"}
+                  {d.lastAppliedAt ? new Date(d.lastAppliedAt).toLocaleString("zh-CN", { hour12: false }) : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="card">
           <div className="text-3xl font-semibold">{servers.length}</div>
@@ -136,19 +169,23 @@ export default function DashboardPage() {
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {live.map((s) => {
               const badge = s.tunnelStatus ? TUNNEL_LABEL[s.tunnelStatus] : null;
+              const isDrifted = driftByServer.get(s.serverId)?.drifted;
               return (
-                <div key={s.serverId} className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3">
+                <div key={s.serverId} className={`rounded-xl border bg-zinc-900/60 p-3 ${isDrifted ? "border-red-800" : "border-zinc-800"}`}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate font-medium">{s.name}</span>
-                    {s.type === "ssh" ? (
-                      badge ? (
-                        <span className={badge.cls}>{badge.text}</span>
+                    <span className="flex items-center gap-1">
+                      {isDrifted && <span className="badge-red" title="凭证已变更但配置未重新下发">配置滞后</span>}
+                      {s.type === "ssh" ? (
+                        badge ? (
+                          <span className={badge.cls}>{badge.text}</span>
+                        ) : (
+                          <span className="badge-gray">未监控</span>
+                        )
                       ) : (
-                        <span className="badge-gray">未监控</span>
-                      )
-                    ) : (
-                      <span className="badge-gray">本地</span>
-                    )}
+                        <span className="badge-gray">本地</span>
+                      )}
+                    </span>
                   </div>
                   <div className="mt-2 flex items-baseline gap-3 font-mono text-sm">
                     <span className="text-emerald-400">↑ {fmtRate(s.upBps)}</span>

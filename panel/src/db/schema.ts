@@ -96,6 +96,10 @@ export const userInbound = sqliteTable("user_inbound", {
   createdAt: text("created_at")
     .notNull()
     .$defaultFn(() => new Date().toISOString()),
+  /** Last credential rotation; lets apply detect un-synced servers (HYPE-99). */
+  updatedAt: text("updated_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
 });
 
 /** Last apply result per server (lightweight status line for the UI). */

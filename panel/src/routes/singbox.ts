@@ -5,9 +5,17 @@ import { eq } from "drizzle-orm";
 import { applyLocal, currentConfig, renderForServer } from "../singbox/apply";
 import { statusLocal, startLocal, stopLocal } from "../singbox/supervisor";
 import { actorFrom, recordAudit } from "../lib/audit";
+import { detectDrift, driftedServers } from "../lib/drift";
 
 export function singboxRoutes() {
   const routes = new Hono();
+
+  // GET /api/config-drift — per-server credential drift (HYPE-99). A server
+  // is "drifted" when a user_inbound credential changed after its last
+  // successful apply: the running sing-box may still hold the old secret.
+  routes.get("/config-drift", (c) => {
+    return c.json({ servers: detectDrift(), drifted: driftedServers() });
+  });
 
   // POST /api/servers/:id/apply — render -> check -> write -> restart -> snapshot
   routes.post("/servers/:id/apply", async (c) => {

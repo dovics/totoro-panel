@@ -232,6 +232,7 @@ export function userRoutes() {
           userId,
           inboundId: inb.id,
           credential: encrypt(JSON.stringify(await newCredential(inb.type))),
+          updatedAt: new Date().toISOString(),
         }).run();
         added += 1;
       }
@@ -311,7 +312,7 @@ export function userRoutes() {
     const cred = await newCredential(inb.type);
     await db
       .update(userInbound)
-      .set({ credential: encrypt(JSON.stringify(cred)) })
+      .set({ credential: encrypt(JSON.stringify(cred)), updatedAt: new Date().toISOString() })
       .where(eq(userInbound.id, target.id))
       .run();
     recordAudit({

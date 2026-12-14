@@ -27,6 +27,12 @@ const EXPECTED_COLUMNS: Record<string, Array<{ name: string; ddl: string }>> = {
     { name: "profile_id", ddl: "ALTER TABLE sub_tokens ADD COLUMN profile_id TEXT" },
     { name: "token_enc", ddl: "ALTER TABLE sub_tokens ADD COLUMN token_enc TEXT" },
   ],
+  user_inbound: [
+    // HYPE-99 drift detection: when the credential changed after the last
+    // apply, the server config may still carry the old one. Existing rows
+    // default to their created_at value (no known pending change).
+    { name: "updated_at", ddl: "ALTER TABLE user_inbound ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''" },
+  ],
 };
 
 function applyColumnMigrations(sqlite: InstanceType<typeof Database>) {

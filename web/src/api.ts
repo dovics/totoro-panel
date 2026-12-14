@@ -62,6 +62,23 @@ export type ConfigState = {
   runtime: { running: boolean; pid?: number; startedAt?: string; lastError?: string };
 };
 
+/** Credential drift report (HYPE-99): a server is drifted when a
+ *  user_inbound credential changed after its last successful apply. */
+export type ServerDrift = {
+  serverId: string;
+  serverName: string;
+  serverType: string;
+  drifted: boolean;
+  lastCredentialChange?: string;
+  lastAppliedAt?: string | null;
+  affectedTags: string[];
+};
+
+export type ConfigDriftResponse = {
+  servers: ServerDrift[];
+  drifted: ServerDrift[];
+};
+
 export type RemoteOutput = {
   name: string;
   command: string;
@@ -541,6 +558,8 @@ export const api = {
       error?: string;
     }>("POST", `/api/servers-config/${id}/bootstrap`, body),
   configState: (id: string) => req<ConfigState>("GET", `/api/servers/${id}/config-state`),
+  configDrift: () =>
+    req<ConfigDriftResponse>("GET", "/api/config-drift"),
   apply: (id: string) =>
     req<{ ok: boolean; warnings: string[] }>("POST", `/api/servers/${id}/apply`),
   configPreview: (id: string) =>
