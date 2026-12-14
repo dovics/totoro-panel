@@ -545,6 +545,11 @@ export default function ServersPage() {
                   )}
                 </div>
                 <div className="flex shrink-0 gap-2">
+                  {s.type === "ssh" && (
+                    <a className="btn-ghost" href={`#/servers/${encodeURIComponent(s.id)}`}>
+                      详情
+                    </a>
+                  )}
                   <button
                     className={bootstrapped[s.id] ? "btn-ghost" : "btn-primary"}
                     onClick={() => openWizard(s)}
