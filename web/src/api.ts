@@ -906,6 +906,8 @@ export type LocalEgressStatus = {
   lastError: string | null;
   applyStatus: "ok" | "failed" | null;
   appliedAt: string | null;
+  /** Non-null when egress is enabled but traffic exits directly (HYPE-99). */
+  degraded: string | null;
   chain: { ok: boolean; tag?: string; reason?: string } | null;
 };
 export type EgressLifecycleReply = { ok: boolean; error?: string };

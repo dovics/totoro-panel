@@ -34,6 +34,9 @@ export default function EgressPage() {
       setPassword(""); // never round-trip the password
       setChainServerId(cfgRes.chainServerId ?? "");
       setChainInboundId(cfgRes.chainInboundId ?? "");
+      if (statusRes.degraded) {
+        setMsg({ kind: "warn", text: `出口已降级为 direct：${statusRes.degraded}。发往混合端口的流量将直接从本机出网。` });
+      }
     } catch (err) {
       setMsg({ kind: "err", text: (err as Error).message });
     }
@@ -250,6 +253,11 @@ export default function EgressPage() {
                       : `✗ ${status.chain.reason}`}
                 </span>
               </div>
+              {status.degraded && (
+                <div className="rounded-lg border border-amber-800/60 bg-amber-950/40 p-2 text-xs text-amber-300">
+                  ⚠ 出口降级为 direct：{status.degraded}。发往混合端口的流量正直接从本机出网，不经代理。
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-zinc-500">最近配置应用</span>
                 <span>

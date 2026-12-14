@@ -15,6 +15,7 @@ export default function DashboardPage() {
   const [servers, setServers] = useState<{ id: string; name: string; type: string }[]>([]);
   const [states, setStates] = useState<Record<string, { running: boolean; status: string | null }>>({});
   const [drift, setDrift] = useState<ConfigDriftResponse | null>(null);
+  const [egressDegraded, setEgressDegraded] = useState<string | null>(null);
   const [live, setLive] = useState<DashboardLiveRow[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [traffic, setTraffic] = useState<TrafficOverviewRow[]>([]);
@@ -58,6 +59,15 @@ export default function DashboardPage() {
         /* best-effort */
       }
       try {
+        // HYPE-99: egress degraded to direct must be visible on the landing
+        // page — scripts pointing at the mixed port keep working (TCP-wise)
+        // but exit directly, which is invisible from the proxy user's view.
+        const st = await api.egressStatus();
+        setEgressDegraded(st.enabled && st.degraded ? st.degraded : null);
+      } catch {
+        /* best-effort */
+      }
+      try {
         setTraffic((await api.trafficOverview()).users ?? []);
       } catch {
         /* stats is best-effort */
@@ -92,6 +102,12 @@ export default function DashboardPage() {
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold">仪表盘</h1>
+      {egressDegraded && (
+        <div className="rounded-xl border border-amber-900/60 bg-amber-950/40 p-4 text-sm text-amber-300">
+          ⚠ 本机出口已降级为 direct：{egressDegraded}。发往本机混合端口的代理流量正直接从面板主机出网，不经代理节点。请在{" "}
+          <a href="#/egress" className="underline hover:text-amber-200">本机出口</a>{" "}页修复链路目标或重新应用配置。
+        </div>
+      )}
       {drifted.length > 0 && (
         <div className="rounded-xl border border-red-900/60 bg-red-950/40 p-4">
           <div className="text-sm font-medium text-red-300">

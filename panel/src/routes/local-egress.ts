@@ -178,6 +178,37 @@ export function localEgressRoutes() {
       .from(configState)
       .where(eq(configState.serverId, LOCAL_SERVER_ID))
       .all();
+    // Degradation signal for the UI (HYPE-99 fix #4): when egress is enabled
+    // but the chain is unusable (live resolution) or the last applied config
+    // carries a direct-only EGRESS selector, scripts pointing at the mixed
+    // port silently exit directly — the dashboard must say so loudly.
+    let degraded: string | null = null;
+    if (cfg.enabled) {
+      if (cfg.chainServerId) {
+        const r = resolveEgressChain(cfg);
+        if (!r.ok) degraded = r.reason;
+      } else {
+        degraded = "未选择链路目标（服务器/节点）";
+      }
+      if (!degraded) {
+        try {
+          const applied = JSON.parse(String(state?.configJson ?? ""));
+          const hasMixed = (applied.inbounds ?? []).some((i: { tag?: string }) => i.tag === "egress-mixed");
+          const selector = (applied.outbounds ?? []).find((o: { tag?: string }) => o.tag === "EGRESS");
+          if (
+            hasMixed &&
+            selector &&
+            Array.isArray(selector.outbounds) &&
+            selector.outbounds.length === 1 &&
+            selector.outbounds[0] === "direct"
+          ) {
+            degraded = "当前生效配置的 EGRESS 出口已降级为 direct";
+          }
+        } catch {
+          /* no applied config yet */
+        }
+      }
+    }
     return c.json({
       enabled: cfg.enabled,
       port: cfg.port,
@@ -188,6 +219,7 @@ export function localEgressRoutes() {
       lastError: sup.lastError ?? state?.lastError ?? null,
       applyStatus: state?.status ?? null,
       appliedAt: state?.appliedAt ?? null,
+      degraded,
       chain: cfg.chainServerId
         ? (() => {
             const r = resolveEgressChain(cfg);
