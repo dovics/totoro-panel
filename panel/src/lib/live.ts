@@ -107,6 +107,22 @@ type ServerPollState = {
 /** serverId -> poll state. One poller per online server. */
 const pollers = new Map<string, ServerPollState>();
 
+/** serverId -> scheduled timer handle of the current poll loop. */
+const pollerTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/**
+ * Monotonic generation counter for poll loops (HYPE-111). startPoller
+ * assigns one per loop; stopPoller drops the entry. An async tick captures
+ * its generation at start and re-checks after every await: a tick whose
+ * fetcher was in flight while stopPoller ran sees a mismatch and bails out
+ * instead of resurrecting the loop. (The old code rescheduled from the
+ * stale tick, so "stopped" pollers kept running — in tests they leaked
+ * across file windows and flipped local-live's idle-case freshness
+ * assertions.)
+ */
+const pollerGens = new Map<string, number>();
+let nextPollerGen = 1;
+
 /** serverId -> in-flight /connections fetch promise (dedup). */
 const inflight = new Map<string, Promise<ClashConnectionsReply | null>>();
 
@@ -311,7 +327,10 @@ export function startPoller(
   fetcher: ConnectionsFetcher,
 ): void {
   if (pollerTimers.has(serverId)) return;
+  const gen = nextPollerGen++;
+  pollerGens.set(serverId, gen);
   const tick = async () => {
+    if (pollerGens.get(serverId) !== gen) return; // stopped before this tick ran
     pollerTimers.delete(serverId);
     // Local instances have no SSH tunnel: their Clash API is loopback TCP on
     // this host (tunnelSocket handles the direct branch). Remote servers are
@@ -327,23 +346,27 @@ export function startPoller(
     }
     try {
       const reply = await fetcher(serverId);
+      // A stopPoller()/restart during the fetch makes this tick stale:
+      // drop the result instead of ingesting or resurrecting the loop.
+      if (pollerGens.get(serverId) !== gen) return;
       if (reply) {
         ingestConnections(serverId, reply);
         ingestHooks.get(serverId)?.(serverId);
       }
     } catch (e) {
+      if (pollerGens.get(serverId) !== gen) return;
       recordPollError(serverId, (e as Error).message);
     }
     schedule(serverId, intervalMs, tick);
   };
   const schedule = (sid: string, ms: number, fn: () => void) => {
-    const timer = setTimeout(fn, ms);
-    pollerTimers.set(sid, timer);
+    // Never resurrect a stopped loop (HYPE-111): a stale tick must not
+    // re-arm a timer once stopPoller has dropped this generation.
+    if (pollerGens.get(sid) !== gen) return;
+    pollerTimers.set(sid, setTimeout(fn, ms));
   };
-  pollerTimers.set(serverId, setTimeout(tick, 0));
+  schedule(serverId, 0, tick);
 }
-
-const pollerTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** True when serverId is the panel-managed local sing-box instance. */
 function isLocalServer(serverId: string): boolean {
@@ -365,11 +388,41 @@ export function stopPoller(serverId: string): void {
     clearTimeout(timer);
     pollerTimers.delete(serverId);
   }
+  // Invalidate in-flight ticks of this loop: without dropping the generation
+  // a tick that was awaiting its fetcher would reschedule after the stop and
+  // the poller would keep running (HYPE-111).
+  pollerGens.delete(serverId);
   pollers.delete(serverId);
   inflight.delete(serverId);
 }
 
 export { inflight };
+
+/**
+ * Test-only full teardown of the live-poller module state (HYPE-111).
+ *
+ * bun test executes every file in one process, so the module-level Maps
+ * here are shared across suites: a poller left running by one file keeps
+ * ingesting snapshots into other files' execution windows (its timers
+ * outlive the file's own tests). Suites that need a pristine state —
+ * e.g. local-live's idle case requires NO snapshot for the local server —
+ * call this from beforeAll. In-flight ticks that resume afterwards find
+ * their generation gone and bail out without ingesting or rescheduling.
+ */
+export function resetLiveStateForTests(): void {
+  stopLocalPollerSweep();
+  for (const id of new Set([
+    ...pollerTimers.keys(),
+    ...pollerGens.keys(),
+    ...pollers.keys(),
+  ])) {
+    stopPoller(id);
+  }
+  sweepPollMs = 1_000;
+  sweepFetcher = null;
+  onPollerStart = null;
+  ingestHooks.clear();
+}
 
 // ---------- local poller sweep (HYPE-105) -------------------------------------
 
