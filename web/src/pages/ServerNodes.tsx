@@ -1,14 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type Inbound, type Server } from "../api";
+import { api, type Inbound, type ProxyUser, type Server, type ServerDrift } from "../api";
+
+/**
+ * HYPE-110: the node (inbound) inventory lives inside the server detail
+ * page now. This section is NodesPage scoped to one server — same CRUD
+ * surface (create / edit / enable / delete), plus two columns the global
+ * list could not show well:
+ *  - 下发状态: credential-drift report (HYPE-99) marks nodes whose config
+ *    still needs a re-apply after credential changes
+ *  - 用户关联: which proxy users hold a membership on the node
+ */
 
 type Protocol = "vless" | "hysteria2";
 
 /** Loopback addresses that can never work in a client subscription. */
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 
-/** A server instance whose outbound address is unusable for clients. */
-function isLoopbackPublicHost(s: Server | undefined): boolean {
-  if (!s) return false;
+function isLoopbackPublicHost(s: Server): boolean {
   return LOOPBACK_HOSTS.has((s.publicHost || "").trim().toLowerCase());
 }
 
@@ -26,11 +34,10 @@ const DEFAULT_HY2 = {
   downMbps: undefined as number | undefined,
 };
 
-export default function NodesPage() {
+export default function ServerNodesSection({ server }: { server: Server }) {
   const [inbounds, setInbounds] = useState<Inbound[]>([]);
-  const [servers, setServers] = useState<Server[]>([]);
-  // "" = show every instance; otherwise filter by serverId
-  const [serverFilter, setServerFilter] = useState<string>("");
+  const [users, setUsers] = useState<ProxyUser[]>([]);
+  const [drift, setDrift] = useState<ServerDrift | null>(null);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Inbound | null>(null);
@@ -42,31 +49,39 @@ export default function NodesPage() {
   const [vlessCfg, setVlessCfg] = useState({ ...DEFAULT_VLESS });
   const [hy2Cfg, setHy2Cfg] = useState({ ...DEFAULT_HY2 });
   const [formError, setFormError] = useState("");
-  // selected target instance for NEW inbounds (edit keeps its own serverId)
-  const [serverId, setServerId] = useState<string>("");
 
-  const serverById = useMemo(() => new Map(servers.map((s) => [s.id, s])), [servers]);
-  const visibleInbounds = useMemo(
-    () => (serverFilter ? inbounds.filter((i) => i.serverId === serverFilter) : inbounds),
-    [inbounds, serverFilter],
-  );
+  const loopbackExit = isLoopbackPublicHost(server);
+
+  /** inboundId → usernames holding a membership on it */
+  const usersByInbound = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const u of users) {
+      for (const m of u.memberships ?? []) {
+        const list = map.get(m.inboundId) ?? [];
+        list.push(u.username);
+        map.set(m.inboundId, list);
+      }
+    }
+    return map;
+  }, [users]);
+
+  /** Tags whose rendered credential differs from the running config. */
+  const driftedTags = useMemo(() => new Set(drift?.affectedTags ?? []), [drift]);
 
   const refresh = useCallback(async () => {
     try {
-      // fetch all instances and all inbounds; filter client-side
-      const [srvs, inbs] = await Promise.all([api.servers(), api.inbounds("")]);
-      setServers(srvs);
+      const [inbs, us, driftReport] = await Promise.all([
+        api.inbounds(server.id),
+        api.users(""),
+        api.configDrift(),
+      ]);
       setInbounds(inbs);
-      // default the create-form target to the first SSH instance (a real
-      // remote exit), falling back to whatever exists
-      setServerId((prev) => {
-        if (prev && srvs.some((s) => s.id === prev)) return prev;
-        return srvs.find((s) => s.type === "ssh")?.id ?? srvs[0]?.id ?? "";
-      });
+      setUsers(us);
+      setDrift(driftReport.servers.find((d) => d.serverId === server.id) ?? null);
     } catch (e) {
       setError((e as Error).message);
     }
-  }, []);
+  }, [server.id]);
 
   useEffect(() => {
     refresh();
@@ -81,10 +96,6 @@ export default function NodesPage() {
     setHy2Cfg({ ...DEFAULT_HY2 });
     setFormError("");
     setEditing(null);
-    setServerId((prev) => {
-      if (prev && servers.some((s) => s.id === prev)) return prev;
-      return servers.find((s) => s.type === "ssh")?.id ?? servers[0]?.id ?? "";
-    });
   };
 
   const openEdit = (inb: Inbound) => {
@@ -120,13 +131,12 @@ export default function NodesPage() {
     if (!portNum || portNum < 1 || portNum > 65535) return setFormError("端口无效");
 
     const config = protocol === "vless" ? vlessCfg : hy2Cfg;
-    if (!editing && !serverId) return setFormError("请选择所属服务器实例");
     try {
       if (editing) {
         await api.updateInbound(editing.id, { tag, listenPort: portNum, enabled, config });
       } else {
         await api.createInbound({
-          serverId,
+          serverId: server.id,
           tag,
           type: protocol,
           listenPort: portNum,
@@ -153,60 +163,47 @@ export default function NodesPage() {
     refresh();
   };
 
-  const genRealityKey = async () => {
-    // 交给后端在保存时生成？——M2a-2 里直接调 generate API；这里先留空由用户手填或后端自动补
-    setFormError("提示：留空私钥并保存，系统将自动生成 Reality 密钥对");
-  };
-
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">节点（入站）</h2>
+        <div>
+          <h2 className="text-lg font-semibold">节点（入站）— {server.name}</h2>
+          <p className="text-sm text-zinc-500">
+            该服务器上的入站节点；修改后需在「概览与部署」页生成并远程部署才生效。
+          </p>
+        </div>
         <button
           className="btn-primary"
           onClick={() => {
-            resetForm();
-            setShowForm(!showForm);
+            if (showForm) {
+              resetForm();
+              setShowForm(false);
+            } else {
+              resetForm();
+              setShowForm(true);
+            }
           }}
         >
           {showForm ? "取消" : "＋ 新建入站"}
         </button>
       </div>
 
+      {loopbackExit && (
+        <div className="card text-xs text-amber-400">
+          注意：该实例出口地址为 127.0.0.1，其名下节点在客户端侧不可连。请先在服务器列表「编辑」里把「客户端出口地址」改为真实公网 IP。
+        </div>
+      )}
+
       {error && <div className="card text-sm text-red-400">{error}</div>}
+      {drift?.drifted && (
+        <div className="card text-xs text-amber-400">
+          凭证变更尚未下发：{drift.affectedTags.join("、")} 的运行配置落后于面板数据，代理链路可能认证失败。请到「概览与部署」执行「生成并远程部署」。
+        </div>
+      )}
 
       {showForm && (
         <form onSubmit={submit} className="card space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-            <div>
-              <label className="label">所属实例</label>
-              <select
-                className="input"
-                value={serverId}
-                onChange={(e) => setServerId(e.target.value)}
-                disabled={!!editing}
-              >
-                {servers.length === 0 && <option value="">（无可用实例）</option>}
-                {servers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                    {isLoopbackPublicHost(s) ? "（出口 127.0.0.1，客户端不可用）" : ""}
-                  </option>
-                ))}
-              </select>
-              {serverId && !editing && (() => {
-                const s = servers.find((x) => x.id === serverId);
-                if (!s) return null;
-                if (isLoopbackPublicHost(s)) {
-                  return (
-                    <p className="mt-1 text-xs text-red-400">
-                      该实例出口地址为 127.0.0.1，订阅里的节点将无法连接；请先在「服务器」页把「客户端出口地址」改为真实公网 IP。
-                    </p>
-                  );
-                }
-                return <p className="mt-1 text-xs text-zinc-500">节点将挂在 {s.name}（出口 {s.publicHost}）</p>;
-              })()}
-            </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="label">标签（sing-box inbound tag）</label>
               <input
@@ -269,16 +266,11 @@ export default function NodesPage() {
               </div>
               <div>
                 <label className="label">Reality 私钥（留空保存时自动生成）</label>
-                <div className="flex gap-2">
-                  <input
-                    className="input"
-                    value={vlessCfg.realityPrivateKey}
-                    onChange={(e) => setVlessCfg({ ...vlessCfg, realityPrivateKey: e.target.value })}
-                  />
-                  <button type="button" className="btn-ghost shrink-0" onClick={genRealityKey}>
-                    生成
-                  </button>
-                </div>
+                <input
+                  className="input"
+                  value={vlessCfg.realityPrivateKey}
+                  onChange={(e) => setVlessCfg({ ...vlessCfg, realityPrivateKey: e.target.value })}
+                />
               </div>
               <div>
                 <label className="label">Reality 公钥（分享链接用，随私钥自动生成）</label>
@@ -340,84 +332,74 @@ export default function NodesPage() {
       )}
 
       <div className="card overflow-x-auto p-0">
-        <div className="flex items-center gap-2 border-b border-zinc-800 px-4 py-3">
-          <span className="text-xs text-zinc-500">实例筛选</span>
-          <select
-            className="input w-auto py-1 text-xs"
-            value={serverFilter}
-            onChange={(e) => setServerFilter(e.target.value)}
-          >
-            <option value="">全部实例</option>
-            {servers.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-          {serverId && !editing && isLoopbackPublicHost(serverById.get(serverId)) && (
-            <span className="ml-auto text-xs text-amber-400">
-              提示：所选实例出口为 127.0.0.1，其名下节点在客户端侧不可用
-            </span>
-          )}
-        </div>
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-zinc-800 text-left text-xs text-zinc-500">
               <th className="px-4 py-3">标签</th>
-              <th className="px-4 py-3">实例</th>
               <th className="px-4 py-3">协议</th>
               <th className="px-4 py-3">端口</th>
               <th className="px-4 py-3">状态</th>
+              <th className="px-4 py-3">下发状态</th>
+              <th className="px-4 py-3">用户关联</th>
               <th className="px-4 py-3">操作</th>
             </tr>
           </thead>
           <tbody>
-            {visibleInbounds.length === 0 && (
+            {inbounds.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-zinc-500">
-                  {serverFilter ? "该实例下还没有入站，点击右上角「新建入站」创建" : "还没有入站，点击右上角「新建入站」创建第一个节点"}
+                <td colSpan={7} className="px-4 py-8 text-center text-zinc-500">
+                  该服务器还没有入站，点击右上角「新建入站」创建
                 </td>
               </tr>
             )}
-            {visibleInbounds.map((inb) => (
-              <tr key={inb.id} className="border-b border-zinc-800/60 last:border-0">
-                <td className="px-4 py-3 font-mono text-zinc-200">
-                  {inb.tag}
-                  {isLoopbackPublicHost(serverById.get(inb.serverId)) && (
-                    <span className="ml-2 text-xs text-amber-400" title="所属实例出口为 127.0.0.1，客户端无法连接">
-                      ⚠ 127.0.0.1
+            {inbounds.map((inb) => {
+              const linkedUsers = usersByInbound.get(inb.id) ?? [];
+              return (
+                <tr key={inb.id} className="border-b border-zinc-800/60 last:border-0">
+                  <td className="px-4 py-3 font-mono text-zinc-200">{inb.tag}</td>
+                  <td className="px-4 py-3">
+                    {inb.type === "vless" ? "VLESS+Reality" : "Hysteria2"}
+                  </td>
+                  <td className="px-4 py-3 font-mono">{inb.listenPort}</td>
+                  <td className="px-4 py-3">
+                    <span className={inb.enabled ? "badge-green" : "badge-gray"}>
+                      {inb.enabled ? "启用" : "停用"}
                     </span>
-                  )}
-                </td>
-                <td className="px-4 py-3 text-zinc-400">
-                  {serverById.get(inb.serverId)?.name ?? inb.serverId}
-                </td>
-                <td className="px-4 py-3">
-                  {inb.type === "vless" ? "VLESS+Reality" : "Hysteria2"}
-                </td>
-                <td className="px-4 py-3 font-mono">{inb.listenPort}</td>
-                <td className="px-4 py-3">
-                  <span className={inb.enabled ? "badge-green" : "badge-gray"}>
-                    {inb.enabled ? "启用" : "停用"}
-                  </span>
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex gap-2">
-                    <button className="btn-ghost" onClick={() => toggle(inb)}>
-                      {inb.enabled ? "停用" : "启用"}
-                    </button>
-                    <button className="btn-ghost" onClick={() => openEdit(inb)}>
-                      编辑
-                    </button>
-                    <button className="btn-danger" onClick={() => remove(inb)}>
-                      删除
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
+                  </td>
+                  <td className="px-4 py-3">
+                    {driftedTags.has(inb.tag) ? (
+                      <span className="badge-amber" title="凭证在最近一次成功下发后又被修改">
+                        待重下发
+                      </span>
+                    ) : (
+                      <span className="badge-gray">已同步</span>
+                    )}
+                  </td>
+                  <td className="max-w-56 truncate px-4 py-3 text-xs text-zinc-400" title={linkedUsers.join(", ")}>
+                    {linkedUsers.length === 0 ? "—" : linkedUsers.join("、")}
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex gap-2">
+                      <button className="btn-ghost" onClick={() => toggle(inb)}>
+                        {inb.enabled ? "停用" : "启用"}
+                      </button>
+                      <button className="btn-ghost" onClick={() => openEdit(inb)}>
+                        编辑
+                      </button>
+                      <button className="btn-danger" onClick={() => remove(inb)}>
+                        删除
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
+      </div>
+
+      <div className="text-xs text-zinc-600">
+        用户与节点的关联在「用户」页编辑（勾选节点即授予该入站的凭证）；此处只读展示关联结果。
       </div>
     </div>
   );

@@ -232,7 +232,15 @@ function UserDrawer({ userId, onClose, onChanged }: { userId: string; onClose: (
   );
 }
 
-export default function TrafficPage() {
+export default function TrafficPage({
+  serverId = null,
+  embedded = false,
+}: {
+  /** HYPE-110: optional instance filter; null = all instances. */
+  serverId?: string | null;
+  /** Hide the page header when embedded in 运营监控. */
+  embedded?: boolean;
+} = {}) {
   const [rows, setRows] = useState<TrafficOverviewRow[]>([]);
   const [summary, setSummary] = useState<DailyPoint[]>([]);
   const [days, setDays] = useState(7);
@@ -243,13 +251,16 @@ export default function TrafficPage() {
 
   const refresh = useCallback(async () => {
     try {
-      const [ov, sum] = await Promise.all([api.trafficOverview(), api.trafficSummary(30)]);
+      const [ov, sum] = await Promise.all([
+        api.trafficOverview(serverId ?? undefined),
+        api.trafficSummary(30, serverId ?? undefined),
+      ]);
       setRows(ov.users);
       setSummary(sum.series);
     } catch (e) {
       setError((e as Error).message);
     }
-  }, []);
+  }, [serverId]);
 
   useEffect(() => {
     refresh();
@@ -303,9 +314,23 @@ export default function TrafficPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">流量统计</h2>
-        <div className="flex items-center gap-2">
+      {!embedded && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold">流量统计</h2>
+          <div className="flex items-center gap-2">
+            <select className="input w-auto" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+              <option value={7}>近 7 天</option>
+              <option value={30}>近 30 天</option>
+              <option value={90}>近 90 天</option>
+            </select>
+            <button className="btn-ghost" onClick={enforce} disabled={enforcing}>
+              {enforcing ? "检查中…" : "立即检查配额"}
+            </button>
+          </div>
+        </div>
+      )}
+      {embedded && (
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <select className="input w-auto" value={days} onChange={(e) => setDays(Number(e.target.value))}>
             <option value={7}>近 7 天</option>
             <option value={30}>近 30 天</option>
@@ -315,7 +340,7 @@ export default function TrafficPage() {
             {enforcing ? "检查中…" : "立即检查配额"}
           </button>
         </div>
-      </div>
+      )}
 
       {error && <div className="card text-sm text-red-400">{error}</div>}
       {enforceMsg && <div className="card text-sm text-zinc-400">{enforceMsg}</div>}

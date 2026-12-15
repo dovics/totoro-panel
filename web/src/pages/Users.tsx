@@ -1,5 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type Inbound, type ProxyUser, type Server } from "../api";
+import SubsPage from "./Subs";
+
+/**
+ * 用户页 (HYPE-110): two hash-addressed tabs —
+ *   #/users        用户管理 (default)
+ *   #/users/subs   订阅管理 (moved here from the former #/subs page)
+ * The App shell passes the active tab down; switching updates the hash so
+ * bookmarks and in-page links keep working.
+ */
+export type UsersTab = "users" | "subs";
+
+const USERS_TABS: { key: UsersTab; label: string }[] = [
+  { key: "users", label: "用户" },
+  { key: "subs", label: "订阅" },
+];
 
 /** Loopback addresses that can never work in a client subscription. */
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -16,7 +31,39 @@ function fmtBytes(n: number): string {
   return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
-export default function UsersPage() {
+export default function UsersPage({ tab: activeTab = "users" }: { tab?: UsersTab } = {}) {
+  const switchTab = (t: UsersTab) => {
+    location.hash = t === "subs" ? "#/users/subs" : "#/users";
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-900/60 p-1">
+        {USERS_TABS.map((t) => (
+          <button
+            key={t.key}
+            onClick={() => switchTab(t.key)}
+            className={`rounded-md px-3 py-1.5 text-sm ${
+              activeTab === t.key
+                ? "bg-indigo-600/30 text-indigo-200"
+                : "text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === "subs" ? (
+        <SubsPage />
+      ) : (
+        <UsersSection />
+      )}
+    </div>
+  );
+}
+
+function UsersSection() {
   const [users, setUsers] = useState<ProxyUser[]>([]);
   const [inbounds, setInbounds] = useState<Inbound[]>([]);
   const [servers, setServers] = useState<Server[]>([]);
@@ -352,7 +399,7 @@ export default function UsersPage() {
                         className="shrink-0 badge badge-amber"
                         title="所属服务器出口地址是 127.0.0.1，客户端无法连接该节点；请在「服务器」页修改出口或改用远程实例的节点"
                       >
-                        ⚠ 127.0.0.1
+                        127.0.0.1 不可连
                       </span>
                     )}
                     <code className="min-w-0 flex-1 truncate font-mono text-xs text-zinc-400">
@@ -364,7 +411,7 @@ export default function UsersPage() {
                           className="btn-ghost shrink-0"
                           onClick={() => copy(m.shareLink!, `${u.id}:${m.inboundId}`)}
                         >
-                          {copied === `${u.id}:${m.inboundId}` ? "已复制 ✓" : "复制链接"}
+                          {copied === `${u.id}:${m.inboundId}` ? "已复制" : "复制链接"}
                         </button>
                         <button
                           className="btn-ghost shrink-0"

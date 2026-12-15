@@ -758,11 +758,17 @@ export const api = {
       resync?: { ok: boolean; serverIds: string[]; errors: string[] };
     }>("POST", `/api/users/${userId}/rotate/${inboundId}`),
 
-  // traffic stats & quota (stage 6)
-  trafficOverview: () =>
-    req<{ users: TrafficOverviewRow[]; fetchedAt: string }>("GET", `/api/traffic/overview`),
-  trafficSummary: (days: number) =>
-    req<{ days: number; series: DailyPoint[] }>("GET", `/api/traffic/summary?days=${days}`),
+  // traffic stats & quota (stage 6); optional serverId filters by instance (HYPE-110)
+  trafficOverview: (serverId?: string) =>
+    req<{ users: TrafficOverviewRow[]; fetchedAt: string }>(
+      "GET",
+      serverId ? `/api/traffic/overview?serverId=${encodeURIComponent(serverId)}` : `/api/traffic/overview`,
+    ),
+  trafficSummary: (days: number, serverId?: string) =>
+    req<{ days: number; series: DailyPoint[] }>(
+      "GET",
+      `/api/traffic/summary?days=${days}${serverId ? `&serverId=${encodeURIComponent(serverId)}` : ""}`,
+    ),
   trafficDaily: (userId: string, days: number) =>
     req<{ userId: string; days: number; series: DailyPoint[] }>(
       "GET",

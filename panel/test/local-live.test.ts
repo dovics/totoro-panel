@@ -4,7 +4,7 @@ import { resetDb } from "./helpers";
 import { getDb } from "../src/db";
 import { servers } from "../src/db/schema";
 import { stopAllLocal } from "../src/singbox/supervisor";
-import { ingestConnections, liveSnapshot } from "../src/lib/live";
+import { ingestConnections, liveSnapshot, resetLiveStateForTests } from "../src/lib/live";
 import type { ClashConnectionsReply } from "../src/lib/live";
 
 process.env.TOTORO_MASTER_KEY = "test-locallive-key";
@@ -29,6 +29,12 @@ async function api(method: string, path: string, body?: unknown) {
 }
 
 beforeAll(() => {
+  // HYPE-111: bun test runs every file in one process, and live.ts's
+  // poller state is module-level. A poller left running by live.test.ts
+  // keeps ingesting fresh "local" snapshots into THIS file's window and
+  // flips the idle case's live=null assertion. Reset the shared state so
+  // the idle case starts from a genuinely idle poller store.
+  resetLiveStateForTests();
   resetDb();
   bootstrap();
 });
