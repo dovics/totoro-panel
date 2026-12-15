@@ -328,6 +328,11 @@ export function connectionRoutes() {
       type: string;
       tunnelStatus: string | null;
       monitoring: boolean;
+      /** HYPE-104: local-instance supervisor state (null for SSH servers). */
+      localRunning: boolean | null;
+      localPid: number | null;
+      localStartedAt: string | null;
+      localLastError: string | null;
       upBps: number;
       downBps: number;
       activeConns: number;

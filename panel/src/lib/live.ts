@@ -15,7 +15,6 @@ import { devices, servers } from "../db/schema";
 import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { tunnelState } from "./tunnel";
-import { statusLocal } from "../singbox/supervisor";
 
 // ---------- Clash API /connections types (subset we consume) -----------------
 
@@ -76,8 +75,6 @@ export type LiveConnection = {
   upTotal: number;
   downTotal: number;
   start: string;
-  /** HYPE-105: client process name (when sing-box reports it). */
-  process: string | null;
   /** HYPE-105: destination hostname (SNI/host) when known. */
   destHost: string | null;
 };
@@ -188,8 +185,8 @@ export function ingestConnections(
       upTotal: c.upload,
       downTotal: c.download,
       start: c.start,
-      // HYPE-105: raw client-process + hostname fields for the insights view
-      process: c.metadata.process || null,
+      // HYPE-105: hostname (SNI/host) for the insights view; the client
+      // process name was already reduced above (processPath wins).
       destHost: c.metadata.host || null,
     };
     connViews.push(view);
@@ -317,18 +314,14 @@ export function startPoller(
   const tick = async () => {
     pollerTimers.delete(serverId);
     // Local instances have no SSH tunnel: their Clash API is loopback TCP on
-    // this host (tunnelSocket handles the direct branch). type='local'
-    // servers are polled while the supervised sing-box process runs; remote
-    // servers only while their SSH tunnel is connected.
+    // this host (tunnelSocket handles the direct branch). Remote servers are
+    // only polled while their SSH tunnel is connected. (HYPE-99: no local
+    // process-state gate here — request paths decide freshness; the loop
+    // itself just keeps resuming so it recovers automatically.)
     const st = tunnelState(serverId);
     const connected = st?.status === "connected";
     if (!connected && !isLocalServer(serverId)) {
       // tunnel down: keep the loop alive so it resumes when the tunnel does
-      schedule(serverId, intervalMs, tick);
-      return;
-    }
-    if (isLocalServer(serverId) && !statusLocal(serverId).running) {
-      recordPollError(serverId, "本机 sing-box 未运行");
       schedule(serverId, intervalMs, tick);
       return;
     }

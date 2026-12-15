@@ -246,8 +246,6 @@ export type LiveConnection = {
   upTotal: number;
   downTotal: number;
   start: string;
-  /** HYPE-105: client process name (when sing-box reports it). */
-  process: string | null;
   /** HYPE-105: destination hostname (SNI/host) when known. */
   destHost: string | null;
 };
