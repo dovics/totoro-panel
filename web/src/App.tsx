@@ -31,7 +31,7 @@ type Route =
 const NAV: { key: Route; label: string; icon: string; phase?: string }[] = [
   { key: "dashboard", label: "仪表盘", icon: "🏠" },
   { key: "servers", label: "服务器", icon: "🖧" },
-  { key: "egress", label: "本机出口", icon: "🚪" },
+  { key: "egress", label: "本机代理", icon: "🚪" },
   { key: "live-connections", label: "实时连接", icon: "📡" },
   { key: "devices", label: "设备", icon: "📱" },
   { key: "traffic", label: "流量统计", icon: "📊" },

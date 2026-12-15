@@ -139,8 +139,8 @@ export default function DashboardPage() {
       <h1 className="text-lg font-semibold">仪表盘</h1>
       {egressDegraded && (
         <div className="rounded-xl border border-amber-900/60 bg-amber-950/40 p-4 text-sm text-amber-300">
-          ⚠ 本机出口已降级为 direct：{egressDegraded}。发往本机混合端口的代理流量正直接从面板主机出网，不经代理节点。请在{" "}
-          <a href="#/egress" className="underline hover:text-amber-200">本机出口</a>{" "}页修复链路目标或重新应用配置。
+          ⚠ 本机代理已降级为 direct：{egressDegraded}。发往本机混合端口的代理流量正直接从面板主机出网，不经代理节点。请在{" "}
+          <a href="#/egress" className="underline hover:text-amber-200">本机代理</a>{" "}页修复链路目标或重新应用配置。
         </div>
       )}
       {drifted.length > 0 && (
@@ -252,7 +252,7 @@ export default function DashboardPage() {
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-medium text-zinc-300">本机代理</h2>
           <a href="#/egress" className="text-xs text-indigo-400 hover:underline">
-            本机出口设置 →
+            本机代理设置 →
           </a>
         </div>
         {(() => {
@@ -263,7 +263,7 @@ export default function DashboardPage() {
             return (
               <div className="text-sm text-zinc-500">
                 本机代理未启用。可在{" "}
-                <a href="#/egress" className="text-indigo-400 hover:underline">本机出口</a>
+                <a href="#/egress" className="text-indigo-400 hover:underline">本机代理</a>
                 {" "}页面开启混合入站。
               </div>
             );
