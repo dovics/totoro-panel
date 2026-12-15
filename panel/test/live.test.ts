@@ -163,6 +163,10 @@ describe("local live insights (HYPE-105)", () => {
       .values({ id: "ssh-test", name: "ssh", type: "ssh", publicHost: "203.0.113.9" })
       .onConflictDoNothing()
       .run();
+    // HYPE-111: the sweep starts a REAL polling loop whose lifecycle must
+    // not leak past this test — in-flight ticks resumed after the stop used
+    // to reschedule themselves, keeping ingesting fresh "local" snapshots
+    // into other test files' windows (bun runs all files in one process).
     try {
       // sweep starts the local poller immediately; its fetcher returns a
       // reply so the snapshot exists after the first tick
@@ -174,6 +178,9 @@ describe("local live insights (HYPE-105)", () => {
       expect(liveSnapshot("ssh-test")).toBeNull();
     } finally {
       getDb().delete(servers).where(eq(servers.id, "ssh-test")).run();
+      // HYPE-111: always stop the sweep-started poller so its loop cannot
+      // leak into other test files' execution windows.
+      stopPoller(SERVER_ID);
     }
   });
 
@@ -191,5 +198,38 @@ describe("local live insights (HYPE-105)", () => {
     });
     await Bun.sleep(50);
     expect(pollStatus(SERVER_ID).lastPollError).toBe("connection refused");
+  });
+
+  // HYPE-111 regression: once stopPoller has run, an async tick that was
+  // awaiting its fetcher must NOT resurrect the loop by rescheduling —
+  // a leak here keeps ingesting snapshots into other test files' windows.
+  test("stopPoller during an in-flight fetch prevents the loop from resurrecting", async () => {
+    let releaseFetch: ((r: ClashConnectionsReply | null) => void) | null = null;
+    const gate = new Promise<ClashConnectionsReply | null>((resolve) => {
+      releaseFetch = resolve;
+    });
+    startPoller(SERVER_ID, 10, async () => {
+      await gate;
+      return replyWith([{ id: "stale-1", up: 1, down: 1 }]);
+    });
+    await Bun.sleep(10); // first tick is now awaiting the gated fetcher
+    stopPoller(SERVER_ID); // stop while the fetch is in flight
+    releaseFetch!(replyWith([{ id: "stale-1", up: 1, down: 1 }]));
+    await Bun.sleep(50);
+
+    expect(liveSnapshot(SERVER_ID)).toBeNull();
+    // A restart must be a fresh loop, not a second concurrent one.
+    let secondFetches = 0;
+    startPoller(SERVER_ID, 10, async () => {
+      secondFetches++;
+      return replyWith([{ id: "stale-2", up: 1, down: 1 }]);
+    });
+    await Bun.sleep(50);
+    expect(liveSnapshot(SERVER_ID)?.connections.length).toBe(1);
+    const before = secondFetches;
+    stopPoller(SERVER_ID);
+    await Bun.sleep(50);
+    // a resurrected 10ms loop would have fired several more fetches
+    expect(secondFetches).toBe(before);
   });
 });
