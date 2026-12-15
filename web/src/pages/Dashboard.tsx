@@ -154,7 +154,13 @@ export default function DashboardPage() {
           <ul className="mt-2 space-y-1">
             {drifted.map((d) => (
               <li key={d.serverId} className="text-xs text-red-300">
-                <a href={`#/servers/${d.serverId}`} className="hover:underline">
+                {/* HYPE-109: alarm entry clicks through to where the sync
+                    happens — the server detail page (本机代理 for the local
+                    instance, which has no detail route). */}
+                <a
+                  href={d.serverId === "local" || d.serverType === "local" ? "#/egress" : `#/servers/${d.serverId}`}
+                  className="font-medium hover:underline"
+                >
                   {d.serverName}
                 </a>{" "}
                 <span className="text-red-400/70">
@@ -226,7 +232,12 @@ export default function DashboardPage() {
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate font-medium">{s.name}</span>
                     <span className="flex items-center gap-1">
-                      {isDrifted && <span className="badge-red" title="凭证已变更但配置未重新下发">配置滞后</span>}
+                      {isDrifted && (
+                        /* HYPE-109: the drift marker itself jumps to the detail page. */
+                        <a href={`#/servers/${s.serverId}`} className="badge-red hover:underline" title="凭证已变更但配置未重新下发，点击进入服务器详情处理">
+                          配置滞后
+                        </a>
+                      )}
                       {badge ? (
                         <span className={badge.cls}>{badge.text}</span>
                       ) : (

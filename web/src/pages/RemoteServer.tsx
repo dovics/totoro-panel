@@ -3,6 +3,7 @@ import { api, type RemoteOutput, type RemoteStatus, type Server, type ServerMetr
 import { fmtBytes, fmtRate } from "./LiveConnections";
 import { TunnelBadge } from "./Server";
 import { ImportCard } from "../components/ImportCard";
+import { DriftSyncCard } from "../components/DriftSyncCard";
 
 /**
  * Remote server management (M2b-1): install sing-box, deploy the rendered
@@ -225,6 +226,10 @@ export default function RemoteServerPage({ server }: { server: Server }) {
 
   return (
     <div className="space-y-4">
+      {/* HYPE-109: drift notice + one-click sync (reuses the remote deploy
+          pipeline; audit-logged). Sits right under the header so it is the
+          first thing seen when the config is behind the panel's credentials. */}
+      <DriftSyncCard serverId={server.id} onSynced={refresh} />
       <div className="card">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
