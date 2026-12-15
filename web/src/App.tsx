@@ -41,6 +41,7 @@ function currentRoute(): Route {
   const h = location.hash.replace("#/", "");
   if (h.startsWith("servers/")) return "server-detail";
   if (h === "monitor" || monitorTabFromHash(h) !== null) return "monitor";
+  if (h === "users" || h === "users/subs") return "users";
   for (const g of NAV_GROUPS) {
     for (const n of g.items) {
       if (n.key === h) return h as Route;
@@ -118,6 +119,9 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(currentSettingsTab());
   const [serverDetailTab, setServerDetailTab] = useState<"overview" | "nodes">(currentServerDetailTab());
   const [usersTab, setUsersTab] = useState<UsersTab>(currentUsersTab());
+  const [monitorTab, setMonitorTab] = useState<"live" | "traffic">(
+    monitorTabFromHash(location.hash.replace("#/", "")) ?? "live",
+  );
   const [servers, setServers] = useState<{ id: string; name: string; type: string }[]>([]);
 
   const refreshAuth = useCallback(async () => {
@@ -149,6 +153,7 @@ export default function App() {
       setSettingsTab(currentSettingsTab());
       setServerDetailTab(currentServerDetailTab());
       setUsersTab(currentUsersTab());
+      setMonitorTab(monitorTabFromHash(location.hash.replace("#/", "")) ?? "live");
       // A 401 anywhere redirects to #/login (see api.ts). Re-evaluate the
       // session so the shell swaps to the login view; this also catches
       // sessions that expire while the user is browsing. Setting the same
@@ -247,7 +252,7 @@ export default function App() {
             <ServerDetail serverId={serverId} tab={serverDetailTab} />
           )}
           {route === "egress" && <EgressPage />}
-          {route === "monitor" && <MonitorPage servers={servers} />}
+          {route === "monitor" && <MonitorPage servers={servers} tab={monitorTab} />}
           {route === "devices" && <DevicesPage servers={servers} />}
           {route === "users" && <UsersPage tab={usersTab} />}
           {route === "settings" && (

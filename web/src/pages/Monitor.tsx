@@ -32,14 +32,20 @@ const TABS: { key: MonitorTab; label: string }[] = [
   { key: "traffic", label: "流量统计" },
 ];
 
-export default function MonitorPage({ servers }: { servers: { id: string; name: string; type: string }[] }) {
-  const [tab, setTab] = useState<MonitorTab>(() => monitorTabFromHash(location.hash.replace("#/", "")) ?? "live");
+export default function MonitorPage({
+  servers,
+  tab: tabFromApp,
+}: {
+  servers: { id: string; name: string; type: string }[];
+  /** App resolves the tab from the hash; switching updates the hash. */
+  tab: MonitorTab;
+}) {
+  const tab = tabFromApp;
   // Shared instance filter: "" = all SSH instances where the view supports it.
   const [serverId, setServerId] = useState("");
   const sshServers = useMemo(() => servers.filter((s) => s.type === "ssh"), [servers]);
 
   const switchTab = (t: MonitorTab) => {
-    setTab(t);
     location.hash = `#/monitor/${t}`;
   };
 
