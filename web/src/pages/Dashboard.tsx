@@ -113,10 +113,23 @@ export default function DashboardPage() {
   const sshCount = servers.filter((s) => s.type === "ssh").length;
   const drifted = drift?.drifted ?? [];
   const driftByServer = new Map((drift?.servers ?? []).map((d) => [d.serverId, d]));
-  const totalUp = live.reduce((acc, s) => acc + s.upBps, 0);
-  const totalDown = live.reduce((acc, s) => acc + s.downBps, 0);
-  const onlineDevices = live.reduce((acc, s) => acc + s.onlineDevices, 0);
-  const activeConns = live.reduce((acc, s) => acc + s.activeConns, 0);
+  // HYPE-107: the overview lists SSH servers only — the panel-managed local
+  // sing-box has its dedicated 本机代理 status card below, and the backend
+  // already filters type='local' out of /api/dashboard-live. This frontend
+  // filter only guards older panel deployments whose API still returns the
+  // local row.
+  const sshLive = live.filter((s) => s.type === "ssh");
+  // Totals deliberately keep the full server set (SSH rows from the API plus
+  // the local proxy's own live data) so the summary cards still count the
+  // local proxy's rates and devices instead of silently dropping them.
+  const localUp = localLive?.live?.upBps ?? 0;
+  const localDown = localLive?.live?.downBps ?? 0;
+  const totalUp = sshLive.reduce((acc, s) => acc + s.upBps, 0) + localUp;
+  const totalDown = sshLive.reduce((acc, s) => acc + s.downBps, 0) + localDown;
+  const onlineDevices =
+    sshLive.reduce((acc, s) => acc + s.onlineDevices, 0) + (localLive?.live?.onlineDevices ?? 0);
+  const activeConns =
+    sshLive.reduce((acc, s) => acc + s.activeConns, 0) + (localLive?.live?.activeConns ?? 0);
   const periodTraffic = traffic.reduce((acc, r) => acc + r.usedBytes, 0);
   const exceededUsers = traffic.filter((r) => r.exceeded).length;
   const disabledUsers = traffic.filter((r) => !r.enabled).length;
@@ -201,44 +214,13 @@ export default function DashboardPage() {
             实时连接 →
           </a>
         </div>
-        {live.length === 0 ? (
+        {sshLive.length === 0 ? (
           <div className="text-sm text-zinc-500">暂无服务器。</div>
         ) : (
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {live.map((s) => {
+            {sshLive.map((s) => {
               const badge = s.tunnelStatus ? TUNNEL_LABEL[s.tunnelStatus] : null;
               const isDrifted = driftByServer.get(s.serverId)?.drifted;
-              if (s.type !== "ssh") {
-                // HYPE-104: dedicated 本机代理 status card (supervisor truth,
-                // not tunnel state) with quick links to the egress page.
-                return (
-                  <div key={s.serverId} className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium">{s.name}</span>
-                      {s.localRunning ? (
-                        <span className="badge-green">运行中</span>
-                      ) : s.localLastError ? (
-                        <span className="badge-red" title={s.localLastError}>启动失败</span>
-                      ) : (
-                        <span className="badge-gray">已停止</span>
-                      )}
-                    </div>
-                    <div className="mt-2 text-xs text-zinc-500">
-                      {s.localRunning
-                        ? `PID ${s.localPid ?? "-"} · 自 ${s.localStartedAt ? new Date(s.localStartedAt).toLocaleString("zh-CN", { hour12: false }) : "-"}`
-                        : "本机 sing-box 未运行；可在本机代理页启动。"}
-                    </div>
-                    <div className="mt-1 flex items-baseline gap-3 font-mono text-sm">
-                      <span className="text-emerald-400">↑ {fmtRate(s.upBps)}</span>
-                      <span className="text-sky-400">↓ {fmtRate(s.downBps)}</span>
-                    </div>
-                    <div className="mt-1 flex items-center justify-between text-xs">
-                      <span className="text-zinc-500">监听端口 {s.serverId === "local" ? "见本机代理页" : "-"}</span>
-                      <a href="#/egress" className="text-indigo-400 hover:underline">本机代理 →</a>
-                    </div>
-                  </div>
-                );
-              }
               return (
                 <div key={s.serverId} className={`rounded-xl border bg-zinc-900/60 p-3 ${isDrifted ? "border-red-800" : "border-zinc-800"}`}>
                   <div className="flex items-center justify-between gap-2">
