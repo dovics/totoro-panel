@@ -36,6 +36,7 @@ import {
   stopPoller,
   setIngestHook,
 } from "../lib/live";
+import { statusLocal } from "../singbox/supervisor";
 import { fetchConnections, closeConnection } from "../lib/clash-client";
 import { addClient, removeClient, clientCount, fanoutSnapshot } from "../lib/ws-hub";
 
@@ -301,12 +302,20 @@ export function connectionRoutes() {
     const out = rows.map((s) => {
       const snap = liveSnapshot(s.id);
       const st = tunnelState(s.id);
+      // HYPE-104: the local instance has no SSH tunnel — its health comes
+      // from the local supervisor instead, so the dashboard can show
+      // run state without polling a second endpoint.
+      const local = s.type === "local" ? statusLocal(s.id) : null;
       return {
         serverId: s.id,
         name: s.name,
         type: s.type,
         tunnelStatus: st?.status ?? null,
         monitoring: st?.status === "connected",
+        localRunning: local ? local.running : null,
+        localPid: local?.pid ?? null,
+        localStartedAt: local?.startedAt ?? null,
+        localLastError: local?.lastError ?? null,
         upBps: snap?.upBps ?? 0,
         downBps: snap?.downBps ?? 0,
         activeConns: snap?.connections.length ?? 0,

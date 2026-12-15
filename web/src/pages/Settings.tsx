@@ -1,7 +1,76 @@
 import { useEffect, useState } from "react";
 import { api, type AuditEntry, type DbBackupStatus } from "../api";
+import RevisionsPage from "./Revisions";
+import AuditPageView from "./Audit";
+import BackupPage from "./Backup";
+import LogsPage from "./Logs";
 
-export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
+/**
+ * Settings hub (HYPE-103): account security, DB snapshots, plus the
+ * operations tools folded in from the sidebar — config snapshots,
+ * audit log, backup/restore and the log viewer — as tabs.
+ *
+ * `tab`/`onTabChange` let legacy deep links (#/revisions …) land on the
+ * right tab; when opened from the nav the default is the account card.
+ */
+export type SettingsTab = "account" | "revisions" | "audit" | "backup" | "logs";
+
+const TABS: { key: SettingsTab; label: string; icon: string }[] = [
+  { key: "account", label: "账号与备份", icon: "⚙️" },
+  { key: "revisions", label: "配置快照", icon: "⏱️" },
+  { key: "audit", label: "审计日志", icon: "🛡️" },
+  { key: "backup", label: "备份恢复", icon: "💾" },
+  { key: "logs", label: "日志", icon: "📋" },
+];
+
+export default function SettingsPage({
+  onChanged,
+  servers,
+  tab,
+  onTabChange,
+}: {
+  onChanged: () => void;
+  servers: { id: string; name: string; type: string }[];
+  tab: string | null;
+  onTabChange: (t: string | null) => void;
+}) {
+  const active: SettingsTab = (TABS.some((t) => t.key === tab) ? tab : "account") as SettingsTab;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h1 className="text-lg font-semibold">设置</h1>
+        <span className="text-xs text-zinc-500">账号安全、运维工具与日志集中在这里</span>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5 border-b border-zinc-800 pb-2">
+        {TABS.map((t) => (
+          <button
+            key={t.key}
+            className={`rounded-lg px-3 py-1.5 text-sm ${
+              active === t.key
+                ? "bg-indigo-600/20 text-indigo-300"
+                : "text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
+            }`}
+            onClick={() => onTabChange(t.key === "account" ? null : t.key)}
+          >
+            <span className="mr-1.5">{t.icon}</span>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {active === "account" && <AccountTab onChanged={onChanged} />}
+      {active === "revisions" && <RevisionsPage />}
+      {active === "audit" && <AuditPageView />}
+      {active === "backup" && <BackupPage />}
+      {active === "logs" && <LogsPage servers={servers} />}
+    </div>
+  );
+}
+
+/** Account security + on-disk DB snapshots (the former Settings body). */
+function AccountTab({ onChanged }: { onChanged: () => void }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -70,6 +139,7 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
       setCurrent("");
       setNext("");
       setConfirm("");
+      onChanged();
     } catch (err) {
       setMessage({ kind: "err", text: (err as Error).message });
     } finally {
@@ -79,8 +149,6 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold">设置</h1>
-
       <div className="grid gap-4 lg:grid-cols-2">
         <form className="card space-y-3" onSubmit={submit}>
           <h2 className="text-sm font-medium text-zinc-300">账号安全{me ? ` · ${me}` : ""}</h2>
@@ -111,6 +179,7 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
           <h2 className="text-sm font-medium text-zinc-300">数据库备份</h2>
           <p className="text-xs text-zinc-500">
             SQLite 快照（{bk ? (bk.enabled ? `定时已启用，保留 ${bk.keep} 份` : "定时未启用") : "…"}），存于数据目录 backups/，恢复方法见运维手册。
+            全量配置（含凭证）的导入导出在「备份恢复」标签页。
           </p>
           {bk?.lastResult && (
             <div className="rounded-lg bg-zinc-900/70 p-2 text-xs text-zinc-400">

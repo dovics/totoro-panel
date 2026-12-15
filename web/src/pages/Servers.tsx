@@ -367,7 +367,10 @@ function BootstrapWizard({
 }
 
 export default function ServersPage() {
-  const { servers, error, loading, refresh } = useServers();
+  const { servers: allServers, error, loading, refresh } = useServers();
+  // HYPE-100: the panel-managed local sing-box is not a remote server to
+  // onboard/edit — it lives behind the 本机代理 page, so hide it here.
+  const servers = allServers.filter((s) => s.type !== "local");
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<ServerRow | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
@@ -516,6 +519,8 @@ export default function ServersPage() {
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{s.name}</span>
+                    {/* HYPE-100: local instances are filtered out above; the
+                        badge stays correct for any legacy local rows. */}
                     <span className={s.type === "local" ? "badge-amber" : "badge-green"}>
                       {s.type === "local" ? "本地实例" : "SSH 远程"}
                     </span>
@@ -582,7 +587,9 @@ export default function ServersPage() {
               </div>
             </div>
           ))}
-          {servers.length === 0 && <div className="card text-zinc-500">还没有服务器，点击右上角添加。</div>}
+          {servers.length === 0 && !loading && (
+            <div className="card text-zinc-500">还没有远程服务器，点击右上角添加。面板本机的 sing-box 在「本机代理」页管理。</div>
+          )}
         </div>
       )}
 
@@ -607,14 +614,9 @@ export default function ServersPage() {
               </div>
               <div>
                 <label className="label">类型</label>
-                <select
-                  className="input"
-                  value={draft.type}
-                  onChange={(e) => setDraft({ ...draft, type: e.target.value as "local" | "ssh" })}
-                >
-                  <option value="ssh">SSH 远程服务器</option>
-                  <option value="local">本地实例</option>
-                </select>
+                {/* HYPE-100: only SSH servers are creatable here — the local
+                    instance is panel-managed and shown on the 本机代理 page. */}
+                <input className="input" value="SSH 远程服务器" disabled />
               </div>
             </div>
             {draft.type === "ssh" && (
@@ -701,17 +703,6 @@ export default function ServersPage() {
                     placeholder="留空则使用 SSH 主机"
                   />
                 </div>
-              </div>
-            )}
-            {draft.type === "local" && (
-              <div>
-                <label className="label">客户端出口地址</label>
-                <input
-                  className="input"
-                  value={draft.publicHost}
-                  onChange={(e) => setDraft({ ...draft, publicHost: e.target.value })}
-                  placeholder="127.0.0.1"
-                />
               </div>
             )}
             <div>

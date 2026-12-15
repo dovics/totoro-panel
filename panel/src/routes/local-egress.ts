@@ -90,7 +90,7 @@ export function localEgressRoutes() {
       // by re-applying, so the running instance drops the mixed inbound.
       const applied = await applyLocal(LOCAL_SERVER_ID, {
         kind: "apply",
-        summary: "本机出口设置更新（关闭）",
+        summary: "本机代理设置更新（关闭）",
         actor,
       });
       return c.json({
@@ -128,7 +128,7 @@ export function localEgressRoutes() {
     const chain = resolveEgressChain(next);
     const applied = await applyLocal(LOCAL_SERVER_ID, {
       kind: "apply",
-      summary: "本机出口设置更新",
+      summary: "本机代理设置更新",
       actor,
     });
     if (!applied.ok) {

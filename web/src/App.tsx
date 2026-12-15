@@ -36,20 +36,24 @@ type Route =
   | "logs"
   | "settings";
 
+/** Routes folded into the Settings page as tabs (HYPE-103). */
+const SETTINGS_TABS: Exclude<Route, "settings" | "server-detail">[] = [
+  "revisions",
+  "audit",
+  "backup",
+  "logs",
+];
+
 const NAV: { key: Route; label: string; icon: string; phase?: string }[] = [
   { key: "dashboard", label: "仪表盘", icon: "🏠" },
   { key: "servers", label: "服务器", icon: "🖧" },
-  { key: "egress", label: "本机出口", icon: "🚪" },
+  { key: "egress", label: "本机代理", icon: "🚪" },
   { key: "live-connections", label: "实时连接", icon: "📡" },
   { key: "devices", label: "设备", icon: "📱" },
   { key: "traffic", label: "流量统计", icon: "📊" },
   { key: "nodes", label: "节点", icon: "🔗" },
   { key: "users", label: "用户", icon: "👥" },
   { key: "subs", label: "订阅", icon: "📮" },
-  { key: "revisions", label: "配置快照", icon: "⏱️" },
-  { key: "audit", label: "审计日志", icon: "🛡️" },
-  { key: "backup", label: "备份恢复", icon: "💾" },
-  { key: "logs", label: "日志", icon: "📋", phase: "M3-3" },
   { key: "settings", label: "设置", icon: "⚙️" },
 ];
 
@@ -57,6 +61,9 @@ function currentRoute(): Route {
   const h = location.hash.replace("#/", "");
   if (h.startsWith("servers/")) return "server-detail";
   if ((NAV as { key: string }[]).some((n) => n.key === h)) return h as Route;
+  // HYPE-103: legacy deep links (#/revisions, #/audit, #/backup, #/logs)
+  // still resolve — they now land on the matching Settings tab.
+  if ((SETTINGS_TABS as string[]).includes(h)) return "settings";
   return "dashboard";
 }
 
@@ -72,6 +79,14 @@ export default function App() {
   const [route, setRoute] = useState<Route>(currentRoute());
   const [serverId, setServerId] = useState<string>(currentServerId());
   const [servers, setServers] = useState<{ id: string; name: string; type: string }[]>([]);
+
+  // HYPE-103: a legacy #/revisions|#audit|#backup|#logs hash selects the
+  // Settings page with that tab pre-opened; other hashes clear the tab.
+  const settingsTabFromHash = (): string | null => {
+    const h = location.hash.replace("#/", "");
+    return (SETTINGS_TABS as string[]).includes(h) ? h : null;
+  };
+  const [settingsTab, setSettingsTab] = useState<string | null>(settingsTabFromHash);
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -98,6 +113,7 @@ export default function App() {
     const onHash = () => {
       setRoute(currentRoute());
       setServerId(currentServerId());
+      setSettingsTab(settingsTabFromHash());
       // A 401 anywhere redirects to #/login (see api.ts). Re-evaluate the
       // session so the shell swaps to the login view; this also catches
       // sessions that expire while the user is browsing. Setting the same
@@ -183,7 +199,14 @@ export default function App() {
           {route === "audit" && <AuditPageView />}
           {route === "backup" && <BackupPage />}
           {route === "logs" && <LogsPage servers={servers} />}
-          {route === "settings" && <SettingsPage onChanged={refreshAuth} />}
+          {route === "settings" && (
+            <SettingsPage
+              onChanged={refreshAuth}
+              servers={servers}
+              tab={settingsTab}
+              onTabChange={setSettingsTab}
+            />
+          )}
         </ErrorBoundary>
       </main>
     </div>

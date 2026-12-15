@@ -11,10 +11,11 @@
  * Everything lives in memory; only the devices table is persistent.
  */
 import { getDb } from "../db";
-import { devices } from "../db/schema";
+import { devices, servers } from "../db/schema";
 import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { tunnelState } from "./tunnel";
+import { statusLocal } from "../singbox/supervisor";
 
 // ---------- Clash API /connections types (subset we consume) -----------------
 
@@ -70,6 +71,10 @@ export type LiveConnection = {
   upTotal: number;
   downTotal: number;
   start: string;
+  /** HYPE-105: client process name (when sing-box reports it). */
+  process: string | null;
+  /** HYPE-105: destination hostname (SNI/host) when known. */
+  destHost: string | null;
 };
 
 export type ServerLiveSnapshot = {
@@ -170,6 +175,9 @@ export function ingestConnections(
       upTotal: c.upload,
       downTotal: c.download,
       start: c.start,
+      // HYPE-105: raw client-process + hostname fields for the insights view
+      process: c.metadata.process || null,
+      destHost: c.metadata.host || null,
     };
     connViews.push(view);
     seenNow.add(c.id);
@@ -293,11 +301,24 @@ export function startPoller(
   if (pollerTimers.has(serverId)) return;
   const tick = async () => {
     pollerTimers.delete(serverId);
-    const st = tunnelState(serverId);
-    if (!st || st.status !== "connected") {
-      // tunnel down: keep the loop alive so it resumes when the tunnel does
-      schedule(serverId, intervalMs, tick);
-      return;
+    // Local instances have no SSH tunnel: their Clash API is loopback TCP on
+    // this host (tunnelSocket handles the direct branch). Poll while the
+    // supervised sing-box process is running; skip quietly when stopped and
+    // resume automatically once it starts again.
+    const [row] = getDb().select({ type: servers.type }).from(servers).where(eq(servers.id, serverId)).all();
+    if (row?.type === "local") {
+      if (!statusLocal(serverId).running) {
+        recordPollError(serverId, "本机 sing-box 未运行");
+        schedule(serverId, intervalMs, tick);
+        return;
+      }
+    } else {
+      const st = tunnelState(serverId);
+      if (!st || st.status !== "connected") {
+        // tunnel down: keep the loop alive so it resumes when the tunnel does
+        schedule(serverId, intervalMs, tick);
+        return;
+      }
     }
     try {
       const reply = await fetcher(serverId);

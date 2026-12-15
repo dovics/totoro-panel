@@ -186,20 +186,47 @@ export default function DashboardPage() {
             {live.map((s) => {
               const badge = s.tunnelStatus ? TUNNEL_LABEL[s.tunnelStatus] : null;
               const isDrifted = driftByServer.get(s.serverId)?.drifted;
+              if (s.type !== "ssh") {
+                // HYPE-104: dedicated 本机代理 status card (supervisor truth,
+                // not tunnel state) with quick links to the egress page.
+                return (
+                  <div key={s.serverId} className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-medium">{s.name}</span>
+                      {s.localRunning ? (
+                        <span className="badge-green">运行中</span>
+                      ) : s.localLastError ? (
+                        <span className="badge-red" title={s.localLastError}>启动失败</span>
+                      ) : (
+                        <span className="badge-gray">已停止</span>
+                      )}
+                    </div>
+                    <div className="mt-2 text-xs text-zinc-500">
+                      {s.localRunning
+                        ? `PID ${s.localPid ?? "-"} · 自 ${s.localStartedAt ? new Date(s.localStartedAt).toLocaleString("zh-CN", { hour12: false }) : "-"}`
+                        : "本机 sing-box 未运行；可在本机代理页启动。"}
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-3 font-mono text-sm">
+                      <span className="text-emerald-400">↑ {fmtRate(s.upBps)}</span>
+                      <span className="text-sky-400">↓ {fmtRate(s.downBps)}</span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-xs">
+                      <span className="text-zinc-500">监听端口 {s.serverId === "local" ? "见本机代理页" : "-"}</span>
+                      <a href="#/egress" className="text-indigo-400 hover:underline">本机代理 →</a>
+                    </div>
+                  </div>
+                );
+              }
               return (
                 <div key={s.serverId} className={`rounded-xl border bg-zinc-900/60 p-3 ${isDrifted ? "border-red-800" : "border-zinc-800"}`}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate font-medium">{s.name}</span>
                     <span className="flex items-center gap-1">
                       {isDrifted && <span className="badge-red" title="凭证已变更但配置未重新下发">配置滞后</span>}
-                      {s.type === "ssh" ? (
-                        badge ? (
-                          <span className={badge.cls}>{badge.text}</span>
-                        ) : (
-                          <span className="badge-gray">未监控</span>
-                        )
+                      {badge ? (
+                        <span className={badge.cls}>{badge.text}</span>
                       ) : (
-                        <span className="badge-gray">本地</span>
+                        <span className="badge-gray">未监控</span>
                       )}
                     </span>
                   </div>

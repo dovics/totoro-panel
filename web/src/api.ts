@@ -244,6 +244,10 @@ export type LiveConnection = {
   upTotal: number;
   downTotal: number;
   start: string;
+  /** HYPE-105: client process name (when sing-box reports it). */
+  process: string | null;
+  /** HYPE-105: destination hostname (SNI/host) when known. */
+  destHost: string | null;
 };
 
 export type LiveSnapshot = {
@@ -282,6 +286,11 @@ export type DashboardLiveRow = {
   type: string;
   tunnelStatus: string | null;
   monitoring: boolean;
+  /** HYPE-104: local-instance supervisor state (null for SSH servers). */
+  localRunning: boolean | null;
+  localPid: number | null;
+  localStartedAt: string | null;
+  localLastError: string | null;
   upBps: number;
   downBps: number;
   activeConns: number;
