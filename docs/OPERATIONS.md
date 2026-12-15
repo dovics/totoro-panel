@@ -277,3 +277,17 @@ sudo tailscale serve --bg 5800
 
 之后在任何装了 Tailscale 的设备上用 `https://<机器名>.<tailnet>.ts.net` 访问面板，
 流量走 WireGuard 加密，不向公网暴露端口。
+
+### 反代后的订阅链接协议（HYPE-114）
+
+面板本体始终是纯 HTTP；订阅链接的协议按以下优先级生成：
+
+1. `TOTORO_PUBLIC_URL` 显式配置（协议保留原样）：
+   `TOTORO_PUBLIC_URL=https://sub.example.com` → 签发/展示 `https://sub.example.com/sub/...`；
+   不带协议头的值按 `http://` 处理（与旧版行为一致）。
+2. 未配置时，取请求的 `X-Forwarded-Proto` 头：值为 `https`（nginx/caddy/
+   `tailscale serve` 等终止 TLS 的反代会自动带上）→ 生成 `https://` 链接。
+3. 都没有 → `http://<Host>`（旧行为）。
+
+tailscale 场景示例：`sudo tailscale serve --bg 5800` 后无需任何配置，
+面板经 `https://<机器名>...` 访问时签发的订阅链接自动是 https。

@@ -76,14 +76,27 @@ export type SubRouteOptions = {
 };
 
 /**
- * Resolve the public base URL for subscription links. TOTORO_PUBLIC_URL
- * wins (set it when the panel is reachable via a LAN IP / domain); falls
- * back to the incoming request's Host header, then localhost.
+ * Resolve the public base origin (scheme + host) for subscription links.
+ *
+ * Precedence (HYPE-114):
+ *   1. TOTORO_PUBLIC_URL — wins outright, and its protocol is preserved
+ *      verbatim (`https://sub.example.com` produces https links). A value
+ *      without a scheme keeps the legacy default and gets `http://`.
+ *   2. X-Forwarded-Proto of the incoming request — behind a TLS-terminating
+ *      reverse proxy (nginx/caddy/tailscale serve) the panel itself still
+ *      speaks plain HTTP, but subscription clients must reach the same
+ *      endpoint the way the proxy exposes it, so an `https` value yields
+ *      `https://` links. Anything else (missing / http) stays `http://`.
+ *   3. The incoming request's Host header, then localhost.
  */
-export function subBaseHost(headerHost: string | undefined): string {
-  const configured = process.env.TOTORO_PUBLIC_URL?.replace(/^https?:\/\//, "").replace(/\/$/, "");
-  if (configured) return configured;
-  return headerHost || "127.0.0.1:5800";
+export function subBaseOrigin(headerHost: string | undefined, forwardedProto?: string | null): string {
+  const configured = process.env.TOTORO_PUBLIC_URL?.trim();
+  if (configured) {
+    const withProto = /^[a-z][a-z0-9+.\-]*:\/\//i.test(configured) ? configured : `http://${configured}`;
+    return withProto.replace(/\/+$/, "");
+  }
+  const proto = forwardedProto?.split(",")[0]?.trim().toLowerCase() === "https" ? "https" : "http";
+  return `${proto}://${headerHost || "127.0.0.1:5800"}`;
 }
 
 // ---------- traffic / expiry headers ---------------------------------------

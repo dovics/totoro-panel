@@ -11,7 +11,7 @@ import { ipOf } from "./route-helpers";
 import { decrypt, encrypt } from "../lib/crypto";
 import { isExpired } from "../singbox/render";
 import { quotaUsage } from "../lib/quota";
-import { renderSubscription, subBaseHost, type SubPayload, type SubNodeInput } from "../sub/formats";
+import { renderSubscription, subBaseOrigin, type SubPayload, type SubNodeInput } from "../sub/formats";
 import { resolveProfile, type ResolvedProfile } from "../sub/profile";
 
 /**
@@ -65,10 +65,24 @@ function storedPlain(row: { tokenEnc: string | null }): string | null {
   }
 }
 
-/** Subscription URL for a plaintext token (panel-reachable base). */
-export function subUrlFor(baseHost: string, token: string, target?: string): string {
+/** Subscription URL for a plaintext token (panel-reachable base origin). */
+export function subUrlFor(baseOrigin: string, token: string, target?: string): string {
   const t = target ? `?target=${target}` : "";
-  return `http://${baseHost}/sub/${token}${t}`;
+  return `${baseOrigin}/sub/${token}${t}`;
+}
+
+/**
+ * Base origin for subscription links on this request: TOTORO_PUBLIC_URL
+ * wins (protocol preserved); otherwise X-Forwarded-Proto decides http vs
+ * https so a TLS-terminating reverse proxy yields https links (HYPE-114).
+ *
+ * Host preference: an explicit Host header (set by every real reverse
+ * proxy and browser) wins; when absent (bun's app.request derives Host
+ * from the URL without emitting a header) fall back to the URL's host.
+ */
+function subBaseFor(c: { req: { header(name: string): string | undefined; url: string } }): string {
+  const host = c.req.header("host") ?? (new URL(c.req.url).host || undefined);
+  return subBaseOrigin(host, c.req.header("x-forwarded-proto"));
 }
 
 /**
@@ -215,9 +229,7 @@ export function subRoutes() {
       .from(subTokens)
       .leftJoin(users, eq(subTokens.userId, users.id))
       .all();
-    const baseHost = subBaseHost(c.req.header("host"));
-    // per-token node health: any membership on a loopback-exit server makes
-    // the subscription carry dead nodes — surfaced in the UI as a warning
+    const baseOrigin = subBaseFor(c);
     const userInbounds = db.select().from(userInbound).all();
     const inbRows = db.select().from(inbounds).all();
     const serverRows = db.select().from(servers).all();
@@ -233,13 +245,13 @@ export function subRoutes() {
       userInbounds.filter((l) => loopbackInboundIds.has(l.inboundId)).map((l) => l.userId),
     );
     return c.json({
-      baseHost,
+      baseOrigin,
       tokens: rows.map((r) => {
         const plain = storedPlain(r);
         const { tokenEnc: _enc, ...rest } = r;
         return {
           ...rest,
-          subUrl: plain ? subUrlFor(baseHost, plain) : null,
+          subUrl: plain ? subUrlFor(baseOrigin, plain) : null,
           userExpired: !!r.userExpiresAt && r.userExpiresAt <= new Date().toISOString(),
           hasLoopbackNodes: loopbackUserIds.has(r.userId),
         };
@@ -271,8 +283,8 @@ export function subRoutes() {
       detail: `订阅 token 已签发（尾号 ${t.tail}）`,
       ip: ipOf(c),
     });
-    const baseHost = subBaseHost(c.req.header("host"));
-    return c.json({ token: row, subUrl: subUrlFor(baseHost, t.plain) }, 201);
+    const baseOrigin = subBaseFor(c);
+    return c.json({ token: row, subUrl: subUrlFor(baseOrigin, t.plain) }, 201);
   });
 
   // POST /api/subs/:id/rotate — revoke + reissue; returns the new plaintext URL
@@ -302,8 +314,8 @@ export function subRoutes() {
       detail: `订阅 token 已重置（新尾号 ${t.tail}，旧 token 立即失效）`,
       ip: ipOf(c),
     });
-    const baseHost = subBaseHost(c.req.header("host"));
-    return c.json({ token: updated, subUrl: subUrlFor(baseHost, t.plain) });
+    const baseOrigin = subBaseFor(c);
+    return c.json({ token: updated, subUrl: subUrlFor(baseOrigin, t.plain) });
   });
 
   // PATCH /api/subs/:id — bind or unbind a route profile
@@ -387,8 +399,8 @@ export function subRoutes() {
         409,
       );
     }
-    const baseHost = subBaseHost(c.req.header("host"));
-    const subUrl = subUrlFor(baseHost, secret);
+    const baseOrigin = subBaseFor(c);
+    const subUrl = subUrlFor(baseOrigin, secret);
     const [user] = db.select().from(users).where(eq(users.id, row.userId)).all();
     const url = qrPayloadFor(subUrl, mode, user?.username ?? "sub");
     const QRCode = (await import("qrcode")).default;
