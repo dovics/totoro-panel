@@ -1,4 +1,5 @@
 import { bootstrap, app, handleWsUpgrade, startLocalLiveMonitoring } from "./index";
+import { resumeLocalEgress } from "./lib/local-egress-autostart";
 import { addClient, removeClient, fanoutSnapshot } from "./lib/ws-hub";
 import {
   addLogClient,
@@ -12,6 +13,11 @@ bootstrap();
 // Started with the server process, not at import time, so importing the app
 // in tests does not spawn pollers against a real loopback Clash API.
 startLocalLiveMonitoring();
+// HYPE-112: bring the panel-local egress proxy back up after a panel
+// restart (docker restart / host reboot). Persistence lives in the settings
+// table, but the sing-box child process is gone the moment the panel exits —
+// resume it here, after bootstrap, never crashing the panel on failure.
+resumeLocalEgress().catch((e) => console.error("[autostart] resume failed", e));
 
 type WsData = { serverId: string; kind?: "connections" | "logs" };
 const wsData = (d: unknown) => (d ?? {}) as Partial<WsData>;

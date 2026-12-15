@@ -5,7 +5,9 @@ import type { Server as ApiServer } from "./api";
 export type ServerRow = {
   id: string;
   name: string;
-  type: "local" | "ssh";
+  /** HYPE-106: servers rows are SSH remotes only — the local proxy is a
+   *  runtime instance (fixed id 'local') and never appears in this list. */
+  type: "ssh";
   publicHost: string;
   host?: string | null;
   port?: number | null;

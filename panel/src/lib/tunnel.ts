@@ -22,9 +22,7 @@ import { Client, type ConnectConfig } from "ssh2";
 import net from "node:net";
 import { buildConnectOpts } from "./ssh";
 import type { ServerAuthMode } from "./server-secrets";
-import { getDb } from "../db";
-import { servers } from "../db/schema";
-import { eq } from "drizzle-orm";
+import { isLocalInstanceId } from "./local-instance";
 
 export type TunnelTarget = {
   serverId: string;
@@ -310,10 +308,10 @@ export function tunnelSocket(
     });
     return;
   }
-  // No SSH tunnel for this server: local servers run their Clash API on
-  // this host's loopback, so connect directly to it.
-  const [row] = getDb().select().from(servers).where(eq(servers.id, serverId)).all();
-  if (row?.type === "local") {
+  // No SSH tunnel for this server: the local instance runs its Clash API on
+  // this host's loopback, so connect directly to it (HYPE-106: keyed by the
+  // fixed LOCAL_SERVER_ID, no servers row involved).
+  if (isLocalInstanceId(serverId)) {
     const sock = net.connect({ host: "127.0.0.1", port: REMOTE_CLASH_PORT });
     sock.once("connect", () => {
       sock.setTimeout(0);

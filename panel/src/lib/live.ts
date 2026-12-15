@@ -15,6 +15,7 @@ import { devices, servers } from "../db/schema";
 import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { tunnelState } from "./tunnel";
+import { isLocalInstanceId, LOCAL_SERVER_ID, sshServers } from "./local-instance";
 
 // ---------- Clash API /connections types (subset we consume) -----------------
 
@@ -370,16 +371,7 @@ export function startPoller(
 
 /** True when serverId is the panel-managed local sing-box instance. */
 function isLocalServer(serverId: string): boolean {
-  try {
-    const [row] = getDb()
-      .select({ type: servers.type })
-      .from(servers)
-      .where(eq(servers.id, serverId))
-      .all();
-    return row?.type === "local";
-  } catch {
-    return false;
-  }
+  return isLocalInstanceId(serverId);
 }
 
 export function stopPoller(serverId: string): void {
@@ -434,22 +426,21 @@ let sweepFetcher: ConnectionsFetcher | null = null;
 let onPollerStart: ((serverId: string) => void) | null = null;
 
 /**
- * Keep one live poller running for every type='local' server (their Clash
+ * Keep one live poller running for the panel-local instance (its Clash
  * API is reachable on this host's loopback without a tunnel). SSH servers
  * keep the request-driven startPoller via the tunnel/ensure endpoint.
  */
 export function sweepLocalPollers(): void {
   if (!sweepFetcher) return;
-  const rows = getDb().select().from(servers).all();
-  const wanted = rows.filter((r) => r.type === "local").map((r) => r.id);
-  for (const id of wanted) {
-    if (!pollerTimers.has(id)) {
-      startPoller(id, sweepPollMs, sweepFetcher);
-      onPollerStart?.(id);
-    }
+  // HYPE-106: the local instance is a fixed id, not a servers row — the
+  // sweep starts its poller unconditionally and stops any SSH poller whose
+  // server row (or tunnel) is gone.
+  if (!pollerTimers.has(LOCAL_SERVER_ID)) {
+    startPoller(LOCAL_SERVER_ID, sweepPollMs, sweepFetcher);
+    onPollerStart?.(LOCAL_SERVER_ID);
   }
-  for (const id of [...new Set(rows.map((r) => r.id))]) {
-    if (!wanted.includes(id) && pollerTimers.has(id) && !tunnelState(id)) stopPoller(id);
+  for (const id of sshServers().map((r) => r.id)) {
+    if (pollerTimers.has(id) && !tunnelState(id)) stopPoller(id);
   }
 }
 

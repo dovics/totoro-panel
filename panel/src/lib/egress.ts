@@ -29,6 +29,12 @@ export type LocalEgressConfig = {
   chainInboundId: string | null;
   /** Outbound when the chain target is unusable: 'direct' (default). */
   fallback: "direct";
+  /**
+   * HYPE-112: pull the local instance up automatically when the panel
+   * boots, so the proxy survives panel/container restarts. Defaults to
+   * on — a record missing the field keeps the enabled-behaviour.
+   */
+  autoStart: boolean;
 };
 
 export const LOCAL_EGRESS_DEFAULT: LocalEgressConfig = {
@@ -39,6 +45,7 @@ export const LOCAL_EGRESS_DEFAULT: LocalEgressConfig = {
   chainServerId: null,
   chainInboundId: null,
   fallback: "direct",
+  autoStart: true,
 };
 
 /** Empty-able auth shape: "" means "not set". */
@@ -70,6 +77,8 @@ export const localEgressUpdate = z.object({
   /** Empty string clears the chain target. */
   chainServerId: z.string().max(64).optional(),
   chainInboundId: z.string().max(64).optional(),
+  /** HYPE-112: start the local instance automatically on panel boot. */
+  autoStart: z.boolean().optional(),
 });
 
 export type LocalEgressUpdate = z.infer<typeof localEgressUpdate>;
@@ -96,6 +105,7 @@ export function parseLocalEgress(raw: unknown): LocalEgressConfig {
       chainInboundId:
         typeof v.chainInboundId === "string" && v.chainInboundId ? v.chainInboundId : null,
       fallback: "direct",
+      autoStart: v.autoStart === undefined ? true : !!v.autoStart,
     };
   } catch {
     return { ...LOCAL_EGRESS_DEFAULT };
@@ -138,6 +148,7 @@ export function mergeLocalEgress(update: LocalEgressUpdate, current: LocalEgress
     ...(update.chainInboundId !== undefined
       ? { chainInboundId: update.chainInboundId === "" ? null : update.chainInboundId }
       : {}),
+    ...(update.autoStart !== undefined ? { autoStart: update.autoStart } : {}),
   };
   if (update.auth !== undefined) {
     next.auth = {
@@ -154,5 +165,6 @@ export function mergeLocalEgress(update: LocalEgressUpdate, current: LocalEgress
 export function egressAuditSummary(cfg: LocalEgressConfig): string {
   const chain = cfg.chainServerId ? `chain=${cfg.chainServerId}/${cfg.chainInboundId ?? "-"}` : "chain=none";
   const auth = cfg.auth.username || cfg.auth.password ? "auth=on" : "auth=off";
-  return `enabled=${cfg.enabled} listen=${cfg.listenHost}:${cfg.port} ${chain} ${auth}`;
+  const auto = `autostart=${cfg.autoStart !== false ? "on" : "off"}`;
+  return `enabled=${cfg.enabled} listen=${cfg.listenHost}:${cfg.port} ${chain} ${auth} ${auto}`;
 }

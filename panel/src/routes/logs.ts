@@ -18,6 +18,7 @@ import { getDb } from "../db";
 import { servers } from "../db/schema";
 import { actorFrom, recordAudit } from "../lib/audit";
 import { ipOf } from "./route-helpers";
+import { isLocalInstanceId } from "../lib/local-instance";
 import {
   activeLogFile,
   getLogLevel,
@@ -155,10 +156,13 @@ export function serverLogRoutes() {
   });
 
   // PUT /servers/:id/log-level — persist + re-apply through the pipeline
+  // (id "local" is the panel instance: level lives in the settings table)
   routes.put("/servers/:id/log-level", async (c) => {
     const serverId = c.req.param("id");
     const [server] = getDb().select().from(servers).where(eq(servers.id, serverId)).all();
-    if (!server) return c.json({ error: "服务器不存在" }, 404);
+    if (!server && !isLocalInstanceId(serverId)) {
+      return c.json({ error: "服务器不存在" }, 404);
+    }
 
     const body = await c.req.json().catch(() => null);
     const parsed = z.object({ level: z.enum(LOG_LEVELS) }).safeParse(body);
@@ -166,7 +170,7 @@ export function serverLogRoutes() {
       return c.json({ error: `日志级别需为 ${LOG_LEVELS.join(" / ")}` }, 400);
     }
     const level = parsed.data.level;
-    const previous = server.logLevel ?? "info";
+    const previous = getLogLevel(serverId);
     if (level === previous) {
       return c.json({ ok: true, level, changed: false });
     }
@@ -213,8 +217,10 @@ async function applyWithLevel(
   serverId: string,
 ): Promise<{ ok: boolean; error?: string }> {
   const [server] = getDb().select().from(servers).where(eq(servers.id, serverId)).all();
-  if (!server) return { ok: false, error: "服务器不存在" };
-  if (server.type === "ssh") {
+  if (!server && !isLocalInstanceId(serverId)) return { ok: false, error: "服务器不存在" };
+  // HYPE-106: SSH rows re-deploy over SSH; the panel instance (no row) and
+  // any legacy type='local' row (pre-migration DB) use the local pipeline.
+  if (server?.type === "ssh") {
     const { remoteDeploy } = await import("../singbox/remote-deploy");
     const result = await remoteDeploy(server);
     return result.ok ? { ok: true } : { ok: false, error: result.error };

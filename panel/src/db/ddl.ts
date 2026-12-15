@@ -6,7 +6,9 @@ export const DDL = `
 CREATE TABLE IF NOT EXISTS servers (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  type TEXT NOT NULL DEFAULT 'local',
+  -- HYPE-106: rows are SSH remotes only. 'local' survives as the type for
+  -- the graveyard sentinel used by lib/local-migration.ts re-points.
+  type TEXT NOT NULL DEFAULT 'ssh',
   public_host TEXT NOT NULL DEFAULT '127.0.0.1',
   host TEXT,
   port INTEGER,
@@ -25,7 +27,9 @@ CREATE TABLE IF NOT EXISTS servers (
 
 CREATE TABLE IF NOT EXISTS inbounds (
   id TEXT PRIMARY KEY,
-  server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+  -- HYPE-106: no FK to servers — server_id 'local' holds the panel
+  -- instance's inbounds without a servers row.
+  server_id TEXT NOT NULL,
   tag TEXT NOT NULL,
   type TEXT NOT NULL,
   listen TEXT NOT NULL DEFAULT '::',
@@ -70,7 +74,9 @@ CREATE TABLE IF NOT EXISTS config_state (
 
 CREATE TABLE IF NOT EXISTS config_revisions (
   id TEXT PRIMARY KEY,
-  server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+  -- HYPE-106: no FK to servers — revisions for the panel instance
+  -- (server_id 'local') must survive without a servers row.
+  server_id TEXT NOT NULL,
   rev INTEGER NOT NULL,
   config_json TEXT NOT NULL,
   kind TEXT NOT NULL,
@@ -116,7 +122,10 @@ CREATE TABLE IF NOT EXISTS settings (
 
 CREATE TABLE IF NOT EXISTS devices (
   id TEXT PRIMARY KEY,
-  server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+  -- HYPE-106: no FK to servers — the panel-local instance (server_id='local')
+  -- keeps a device ledger without a servers row. SSH server deletion still
+  -- cascades explicitly in route code where the row lifetime is managed.
+  server_id TEXT NOT NULL,
   ip TEXT NOT NULL,
   alias TEXT,
   notes TEXT,
@@ -129,7 +138,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_server_ip ON devices(server_id, ip
 CREATE INDEX IF NOT EXISTS idx_devices_server_last_seen ON devices(server_id, last_seen_at);
 CREATE TABLE IF NOT EXISTS traffic_samples (
   id TEXT PRIMARY KEY,
-  server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+  -- HYPE-106: no FK to servers — the panel instance's traffic samples
+  -- (server_id 'local') persist without a servers row.
+  server_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   hour_start TEXT NOT NULL,
   day TEXT NOT NULL,
@@ -154,7 +165,9 @@ CREATE INDEX IF NOT EXISTS idx_quota_events_user ON quota_events(user_id, create
 
 CREATE TABLE IF NOT EXISTS server_metrics (
   id TEXT PRIMARY KEY,
-  server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+  -- HYPE-106: no FK to servers — the panel instance's metrics (server_id
+  -- 'local') persist without a servers row.
+  server_id TEXT NOT NULL,
   sampled_at TEXT NOT NULL,
   cpu_count INTEGER,
   cpu_percent REAL,
@@ -173,7 +186,9 @@ CREATE INDEX IF NOT EXISTS idx_server_metrics_time ON server_metrics(server_id, 
 
 CREATE TABLE IF NOT EXISTS server_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+  -- HYPE-106: no FK to servers — the panel instance's logs (server_id
+  -- 'local') persist without a servers row.
+  server_id TEXT NOT NULL,
   ts TEXT NOT NULL,
   day TEXT NOT NULL,
   level TEXT NOT NULL,

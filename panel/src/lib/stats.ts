@@ -19,10 +19,11 @@ import http2 from "node:http2";
 import net from "node:net";
 import { randomUUID } from "node:crypto";
 import { getDb } from "../db";
-import { servers, users, trafficSamples } from "../db/schema";
+import { users, trafficSamples } from "../db/schema";
 import { eq } from "drizzle-orm";
 import { tunnelSocket } from "./tunnel";
 import { triggerQuotaSweep } from "./quota-engine";
+import { isLocalInstanceId } from "./local-instance";
 
 export const V2RAY_API_PORT = 10085;
 export const STATS_INTERVAL_MS = Number(process.env.TOTORO_STATS_INTERVAL_MS ?? 30_000);
@@ -245,14 +246,9 @@ export async function sampleServer(serverId: string): Promise<void> {
       }
       void collect(sock, serverId, s, resolve);
     };
-    const [server] = getDb()
-      .select({ type: servers.type })
-      .from(servers)
-      .where(eq(servers.id, serverId))
-      .all();
-    if (server?.type === "local") {
+    if (isLocalInstanceId(serverId)) {
       // panel-managed sing-box on this host: v2ray_api is a plain loopback
-      // TCP service — no tunnel needed.
+      // TCP service — no tunnel needed (HYPE-106: no servers row lookup).
       const sock = net.connect({ host: "127.0.0.1", port: V2RAY_API_PORT, timeout: 8_000 });
       sock.once("connect", () => done(sock));
       sock.once("error", (e: Error) => {

@@ -16,15 +16,28 @@ export type SupStatus = {
   pid?: number;
   startedAt?: string;
   lastError?: string;
+  /** HYPE-112: "auto" = panel-boot resume, "manual" = user/UI action. */
+  startedBy?: "auto" | "manual";
 };
 
-const meta = new Map<string, { startedAt: string; lastError?: string }>();
+const meta = new Map<
+  string,
+  { startedAt: string; lastError?: string; /** HYPE-112: who brought the instance up. */ startedBy: "auto" | "manual" }
+>();
 
 function configPath(serverId: string): string {
   return path.join(configDir(serverId), "config.json");
 }
 
-export async function startLocal(serverId: string): Promise<SupStatus & { ok: boolean; error?: string }> {
+/**
+ * Start the managed local sing-box. `startedBy` (HYPE-112) records whether
+ * the boot-resume path ("auto") or a user action ("manual", default)
+ * brought the instance up; it is surfaced through the status API + card.
+ */
+export async function startLocal(
+  serverId: string,
+  startedBy: "auto" | "manual" = "manual",
+): Promise<SupStatus & { ok: boolean; error?: string }> {
   if (procs.get(serverId)) return { ok: true, running: true, ...meta.get(serverId) };
   try {
     const proc = spawn(singBoxBin(), ["run", "-c", configPath(serverId)], {
@@ -48,7 +61,7 @@ export async function startLocal(serverId: string): Promise<SupStatus & { ok: bo
       }
     });
     procs.set(serverId, proc);
-    meta.set(serverId, { startedAt: new Date().toISOString() });
+    meta.set(serverId, { startedAt: new Date().toISOString(), startedBy });
     // give it a moment to fail fast on bad config
     await new Promise((r) => setTimeout(r, 600));
     if (!procs.has(serverId)) {
@@ -82,10 +95,23 @@ export function stopAllLocal(): void {
   procs.clear();
 }
 
-export async function restartLocal(serverId: string): Promise<SupStatus & { ok: boolean; error?: string }> {
+/**
+ * HYPE-112: correct the startedBy attribution of a live run — the resume
+ * path re-applies (whose internal restart would tag "manual") and then
+ * starts, so it stamps the surviving run as "auto" afterwards.
+ */
+export function markLocalStartedBy(serverId: string, startedBy: "auto" | "manual"): void {
+  const m = meta.get(serverId);
+  if (m) meta.set(serverId, { ...m, startedBy });
+}
+
+export async function restartLocal(
+  serverId: string,
+  startedBy: "auto" | "manual" = "manual",
+): Promise<SupStatus & { ok: boolean; error?: string }> {
   stopLocal(serverId);
   await new Promise((r) => setTimeout(r, 300));
-  return startLocal(serverId);
+  return startLocal(serverId, startedBy);
 }
 
 export function statusLocal(serverId: string): SupStatus {

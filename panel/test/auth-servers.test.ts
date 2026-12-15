@@ -170,7 +170,9 @@ describe("servers ssh-test endpoint", () => {
   test("local server entry cannot be deleted", async () => {
     bootstrap();
     await api("POST", "/api/auth/login", { username: "admin", password: "admin123" });
+    // HYPE-106: 'local' is no longer a servers row at all — the delete
+    // endpoint 404s instead of refusing; the id is simply not a server.
     const del = await api("DELETE", "/api/servers-config/local");
-    expect(del.status).toBe(400);
+    expect(del.status).toBe(404);
   });
 });

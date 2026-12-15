@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { getDb } from "./db";
-import { sessions, servers } from "./db/schema";
+import { sessions } from "./db/schema";
 import {
   sessionRoutes,
   newId,
@@ -43,19 +43,12 @@ export const app = new Hono<{
   Variables: { sessionToken: string };
 }>();
 
-// --- bootstrap: default admin + local server -------------------------------
+// --- bootstrap: default admin ---------------------------------------------
 export function bootstrap() {
   ensureBootstrapAdmin();
-  const db = getDb();
-  if (db.select().from(servers).all().length === 0) {
-    db.insert(servers).values({
-      id: "local",
-      name: "本地 sing-box",
-      type: "local",
-      publicHost: "127.0.0.1",
-    }).run();
-    console.log("[bootstrap] default local server entry created");
-  }
+  // HYPE-106: the panel-local sing-box is a runtime instance, not a servers
+  // row — nothing is seeded here. Any legacy type='local' row was already
+  // removed by dropLegacyLocalServerRow() during getDb() init.
 }
 // --- auth guard for /api/* ---------------------------------------------------
 const PUBLIC_API = new Set([

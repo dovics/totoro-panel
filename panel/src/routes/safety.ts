@@ -28,7 +28,8 @@ import {
   revisionPlainJson,
   snapshotRevision,
 } from "../singbox/revisions";
-import { applyLocal, renderForServer, currentConfig } from "../singbox/apply";
+import { applyLocal, localLogLevel, renderLocalSnapshot, renderForServer, currentConfig } from "../singbox/apply";
+import { isLocalInstanceId, LOCAL_SERVER_ID } from "../lib/local-instance";
 
 /**
  * Config safety-net routes (stage 3):
@@ -129,6 +130,10 @@ export function revisionRoutes() {
     let preState: string;
     let preSummary: string;
     try {
+      // HYPE-106: the local instance has no servers row — its pre-rollback
+      // snapshot comes from the applied file (the render pipeline for it
+      // needs inbounds/users, which the remote render path would miss).
+      if (isLocalInstanceId(serverId)) throw new Error("local uses applied file");
       const rendered = renderForServer(serverId);
       preState = rendered.json;
       preSummary = "回滚前自动快照";
@@ -271,7 +276,9 @@ const importPayload = z.object({
     .array(
       z.object({
         name: z.string().min(1).max(100),
-        type: z.enum(["local", "ssh"]).default("local"),
+        // HYPE-106: backup files may still carry type='local' (accepted,
+        // then skipped on import); new exports only contain SSH rows.
+        type: z.enum(["local", "ssh"]).default("ssh"),
         publicHost: z.string().default("127.0.0.1"),
         host: z.string().nullable().optional(),
         port: z.number().int().nullable().optional(),
@@ -332,7 +339,12 @@ export function backupRoutes() {
         };
       }),
       inbounds: inboundRows.map((i) => ({
-        serverName: serverById.get(i.serverId)?.name ?? "本地 sing-box",
+        // HYPE-106: inbounds on the local instance (no servers row) export
+        // under the canonical local name so replace-import re-attaches them
+        // to the local pipeline instead of falling back to an SSH row.
+        serverName: isLocalInstanceId(i.serverId)
+          ? "本地 sing-box"
+          : serverById.get(i.serverId)?.name ?? "本地 sing-box",
         tag: i.tag,
         type: i.type as "vless" | "hysteria2",
         listen: i.listen,
@@ -396,16 +408,17 @@ export function backupRoutes() {
       db.delete(configRevisions).run();
       db.delete(configState).run();
       db.delete(servers).run();
-      // recreate the default local server entry
-      db.insert(servers)
-        .values({ id: "local", name: "本地 sing-box", type: "local", publicHost: "127.0.0.1" })
-        .run();
+      // HYPE-106: no local servers row is recreated — the local instance
+      // is a runtime concept; imported inbounds whose server cannot be
+      // matched below fall back to the first imported SSH server.
     }
 
-    // --- servers: upsert by name ---
+    // --- servers: upsert by name (SSH remotes only; legacy type='local'
+    // entries in an import file are skipped) ---
     const serverIdByName = new Map<string, string>();
     for (const s of db.select().from(servers).all()) serverIdByName.set(s.name, s.id);
     for (const s of body.servers) {
+      if (s.type !== "ssh") continue;
       const existingId = serverIdByName.get(s.name);
       // stored SSH credentials are re-sealed with this panel's master key
       const validated =
@@ -460,17 +473,26 @@ export function backupRoutes() {
         serverIdByName.set(s.name, id);
       }
     }
-    const fallbackServerId = serverIdByName.get("本地 sing-box") ?? "local";
+    // HYPE-106: inbounds exported from the local instance (serverName
+    // "本地 sing-box") re-attach to the LOCAL instance namespace; anything
+    // else falls back to the first imported/known SSH server (or is skipped
+    // when the panel has none; the audit line reports the counts either way).
+    const LOCAL_SERVER_NAME = "本地 sing-box";
+    const fallbackServerId = [...serverIdByName.values()][0] ?? null;
 
     // --- inbounds: upsert by (serverName, tag) ---
     const serverNameById = new Map([...serverIdByName.entries()].map(([name, id]) => [id, name]));
     const inboundIdByKey = new Map<string, string>();
     for (const i of db.select().from(inbounds).all()) {
-      const sName = serverNameById.get(i.serverId) ?? "本地 sing-box";
+      const sName = serverNameById.get(i.serverId) ?? "(未知服务器)";
       inboundIdByKey.set(`${sName}::${i.tag}`, i.id);
     }
     for (const i of body.inbounds) {
-      const serverId = serverIdByName.get(i.serverName) ?? fallbackServerId;
+      const serverId =
+        i.serverName === LOCAL_SERVER_NAME
+          ? LOCAL_SERVER_ID
+          : serverIdByName.get(i.serverName) ?? fallbackServerId;
+      if (!serverId) continue;
       const key = `${i.serverName}::${i.tag}`;
       const existingId = inboundIdByKey.get(key);
       if (existingId) {
@@ -563,12 +585,14 @@ export function backupRoutes() {
       }
     }
 
-    // snapshot (best-effort — render may fail on an incomplete import) + audit
+    // snapshot (best-effort — render may fail on an incomplete import) + audit.
+    // HYPE-106: the snapshot rides the LOCAL instance namespace (fixed id,
+    // no servers row) via the local render path in singbox/apply.ts.
     let rev: number | null = null;
     try {
-      const rendered = renderForServer("local");
+      const rendered = renderLocalSnapshot();
       rev = snapshotRevision({
-        serverId: "local",
+        serverId: LOCAL_SERVER_ID,
         renderedJson: rendered.json,
         kind: "import",
         summary: `导入备份（${mode === "replace" ? "替换" : "合并"}模式，${body.inbounds.length} 入站 / ${body.users.length} 用户）`,

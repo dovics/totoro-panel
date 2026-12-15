@@ -246,10 +246,12 @@ describe("backup export / import", () => {
     expect(impBody.ok).toBe(true);
     expect(impBody.mode).toBe("replace");
 
-    // state restored: server, inbound, user, membership with same credential
-    expect(db.select().from(servers).all().length).toBeGreaterThanOrEqual(1);
+    // state restored: inbound re-attaches to the local instance (HYPE-106:
+    // servers rows only come from SSH entries in the backup — this backup
+    // has none), user, membership with same credential
     const restoredInb = db.select().from(inbounds).all();
     expect(restoredInb.map((i) => i.tag)).toContain("bkp-vless");
+    expect(restoredInb[0].serverId).toBe("local");
     const restoredUsers = db.select().from(users).all();
     expect(restoredUsers.map((u) => u.username)).toContain("bkpuser");
 

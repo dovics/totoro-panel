@@ -1,14 +1,13 @@
 /**
  * Monitor sweep (HYPE-86 + HYPE-104/105): keeps per-server live monitoring
  * (connections poller + traffic sampler) aligned with server reachability:
- *   - type='local' servers: while the supervised sing-box process is running
- *   - type='ssh' servers:   while their SSH tunnel is connected
+ *   - the panel-local instance: while the supervised sing-box process runs
+ *   - type='ssh' servers:       while their SSH tunnel is connected
  *
  * A short periodic sweep makes monitoring self-heal after tunnel outages or
  * local restarts without each viewer having to request them.
  */
-import { getDb } from "../db";
-import { servers } from "../db/schema";
+import { sshServers, LOCAL_SERVER_ID } from "./local-instance";
 import { tunnelState } from "./tunnel";
 import { statusLocal } from "../singbox/supervisor";
 import { startCollector, stopCollector, collectorState } from "./logcollector";
@@ -27,14 +26,13 @@ let timer: ReturnType<typeof setInterval> | null = null;
  * the set of servers that currently have a reachable Clash API path.
  */
 export function sweepCollectors(): void {
-  const rows = getDb().select().from(servers).all();
   const wanted = new Set<string>();
-  for (const s of rows) {
-    if (s.type === "local") {
-      // HYPE-104/105: only while the local supervisor actually runs the
-      // process — the Clash API loopback port only exists then.
-      if (statusLocal(s.id).running) wanted.add(s.id);
-    } else if (s.type === "ssh" && s.host && tunnelState(s.id)?.status === "connected") {
+  // HYPE-106: the local instance is a fixed id, not a servers row — only
+  // while the supervisor actually runs the process (the Clash API loopback
+  // port only exists then).
+  if (statusLocal(LOCAL_SERVER_ID).running) wanted.add(LOCAL_SERVER_ID);
+  for (const s of sshServers()) {
+    if (s.host && tunnelState(s.id)?.status === "connected") {
       wanted.add(s.id);
     }
   }
@@ -48,7 +46,7 @@ export function sweepCollectors(): void {
     setIngestHook(id, (sid) => fanoutSnapshot(sid));
     startSampler(id);
   }
-  for (const id of [...new Set(rows.map((r) => r.id))]) {
+  for (const id of [LOCAL_SERVER_ID, ...sshServers().map((r) => r.id)]) {
     if (!wanted.has(id)) {
       stopCollector(id);
       // HYPE-105: stop the poll loop when the process/tunnel goes away —

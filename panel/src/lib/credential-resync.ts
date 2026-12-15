@@ -17,9 +17,10 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "../db";
 import { servers, inbounds, userInbound, configState } from "../db/schema";
-import { applyLocal, type ApplyResult } from "../singbox/apply";
+import { applyLocal } from "../singbox/apply";
 import { remoteDeploy, renderForServer, type DeployResult } from "../singbox/remote-deploy";
 import { snapshotRevision } from "../singbox/revisions";
+import { isLocalInstanceId } from "./local-instance";
 import { recordAudit, type AuditActor } from "./audit";
 
 export type ResyncSummary = {
@@ -104,12 +105,24 @@ export async function reapplyServersForCredentials(
   const results: ResyncSummary["results"] = [];
   for (const serverId of [...new Set(serverIds)]) {
     const [srv] = db.select().from(servers).where(eq(servers.id, serverId)).all();
-    if (!srv) {
+    if (!srv && !isLocalInstanceId(serverId)) {
       results.push({ serverId, ok: false, error: "服务器不存在" });
       continue;
     }
-    let result: ApplyResult | DeployResult;
-    if (srv.type === "ssh") {
+    // HYPE-106: the local instance has no servers row — resolve by id; a
+    // legacy type='local' row (pre-migration DB) takes the same local path.
+    if (isLocalInstanceId(serverId) || (srv && srv.type === "local")) {
+      const local = await applyLocal(serverId, {
+        kind: "apply",
+        summary: `凭证变更联动重下发：${opts.reason}`,
+        actor: opts.actor,
+      });
+      results.push(
+        local.ok
+          ? { serverId, ok: true, revision: local.revision }
+          : { serverId, ok: false, error: local.error },
+      );
+    } else if (srv.type === "ssh") {
       // HYPE-109: render BEFORE deploying so a render error never touches the
       // remote host, and so the success path can stamp config_state with the
       // exact JSON that went out — without the stamp the drift detector would
@@ -118,10 +131,9 @@ export async function reapplyServersForCredentials(
       try {
         rendered = renderForServer(srv.id);
       } catch (e) {
-        result = { ok: false, stage: "render", error: (e as Error).message };
         rendered = null as never;
       }
-      result = rendered
+      const deploy: DeployResult = rendered
         ? await remoteDeploy({
             id: srv.id,
             name: srv.name,
@@ -132,7 +144,7 @@ export async function reapplyServersForCredentials(
             secretEnc: srv.secretEnc,
           })
         : { ok: false, stage: "render", error: "渲染失败" };
-      if (result.ok) {
+      if (deploy.ok) {
         // Mirror the manual remote-apply route: snapshot + config_state stamp
         // so revisions/rollback and the drift detector stay uniform for
         // servers resynced automatically.
@@ -163,20 +175,10 @@ export async function reapplyServersForCredentials(
         }
         results.push({ serverId, ok: true, revision });
       } else {
-        results.push({ serverId, ok: false, error: result.error });
+        results.push({ serverId, ok: false, error: deploy.error });
       }
     } else {
-      const local = await applyLocal(serverId, {
-        kind: "apply",
-        summary: `凭证变更联动重下发：${opts.reason}`,
-        actor: opts.actor,
-      });
-      result = local;
-      results.push(
-        local.ok
-          ? { serverId, ok: true, revision: local.revision }
-          : { serverId, ok: false, error: local.error },
-      );
+      results.push({ serverId, ok: false, error: `不支持的服务器类型：${srv.type}` });
     }
     const entry = results[results.length - 1];
     const ok = entry.ok;
@@ -185,7 +187,7 @@ export async function reapplyServersForCredentials(
     recordAudit({
       actor: opts.actor,
       action: ok ? "config.credential-resync" : "config.credential-resync-failed",
-      target: `server:${srv.id}`,
+      target: `server:${serverId}`,
       detail: ok
         ? `凭证变更（${opts.reason}）后已自动重新下发配置${revision ? `，快照 r${revision}` : ""}`
         : `凭证变更（${opts.reason}）后重新下发失败：${error ?? "未知错误"}`,

@@ -14,8 +14,9 @@
 import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, appendFileSync } from "node:fs";
 import path from "node:path";
 import { getDb } from "../db";
-import { serverLogs, servers } from "../db/schema";
+import { serverLogs, servers, settings } from "../db/schema";
 import { and, desc, eq, gt, gte, inArray, like, lt, lte, sql } from "drizzle-orm";
+import { LOCAL_SERVER_ID } from "./local-instance";
 
 export type LogEntry = {
   ts: string;
@@ -213,8 +214,23 @@ export function purgeLogs(serverId: string): void {
 
 // ---- log level configuration ---------------------------------------------------
 
-/** Desired sing-box log level for a server (DB, applied via apply pipeline). */
+/** Settings key carrying the local instance's sing-box log level (HYPE-106). */
+const LOCAL_LOG_LEVEL_KEY = "local_log_level";
+
+/**
+ * Desired sing-box log level for a server (DB, applied via apply pipeline).
+ * SSH servers read their row column; the panel-local instance has no
+ * servers row and reads the settings table instead.
+ */
 export function getLogLevel(serverId: string): string {
+  if (serverId === LOCAL_SERVER_ID) {
+    const [row] = getDb()
+      .select()
+      .from(settings)
+      .where(eq(settings.key, LOCAL_LOG_LEVEL_KEY))
+      .all();
+    return row?.value ?? "info";
+  }
   const [row] = getDb()
     .select({ logLevel: servers.logLevel })
     .from(servers)
@@ -228,6 +244,15 @@ export function getLogLevel(serverId: string): string {
  * is the caller's job (apply pipeline), so a failed apply can roll back.
  */
 export function setLogLevel(serverId: string, level: string): void {
+  if (serverId === LOCAL_SERVER_ID) {
+    const now = new Date().toISOString();
+    getDb()
+      .insert(settings)
+      .values({ key: LOCAL_LOG_LEVEL_KEY, value: level, updatedAt: now })
+      .onConflictDoUpdate({ target: settings.key, set: { value: level, updatedAt: now } })
+      .run();
+    return;
+  }
   getDb()
     .update(servers)
     .set({ logLevel: level, updatedAt: new Date().toISOString() })

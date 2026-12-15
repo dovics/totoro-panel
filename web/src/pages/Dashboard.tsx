@@ -176,8 +176,10 @@ export default function DashboardPage() {
       )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="card">
-          <div className="text-3xl font-semibold">{servers.length}</div>
-          <div className="mt-1 text-xs text-zinc-500">服务器（{sshCount} 台 SSH）</div>
+          {/* HYPE-106: servers API no longer returns a local row — this count
+              is the SSH remote count by construction. */}
+          <div className="text-3xl font-semibold">{sshCount}</div>
+          <div className="mt-1 text-xs text-zinc-500">SSH 服务器</div>
         </div>
         <div className="card">
           <div className="text-3xl font-semibold">
