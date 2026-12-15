@@ -39,19 +39,37 @@ export function statsRoutes() {
   // ---- per-user aggregates -----------------------------------------------------
 
   // GET /traffic/overview — every user + quota state + used bytes (period + 30d)
+  // HYPE-110: optional ?serverId= scopes the traffic numbers to one instance;
+  // quota fields stay global (quota enforcement counts every server).
   routes.get("/traffic/overview", (c) => {
     const db = getDb();
+    const serverId = c.req.query("serverId") || null;
     const rows = db.select().from(users).all();
     const out = rows.map((u) => {
       const usage = quotaUsage(u);
       // last 30d total regardless of quota period
       const since = daysAgoIso(30);
+      const recentConds = [eq(trafficSamples.userId, u.id), gte(trafficSamples.hourStart, since)];
+      if (serverId) recentConds.push(eq(trafficSamples.serverId, serverId));
       const recent = db
         .select({ up: trafficSamples.upBytes, down: trafficSamples.downBytes })
         .from(trafficSamples)
-        .where(and(eq(trafficSamples.userId, u.id), gte(trafficSamples.hourStart, since)))
+        .where(and(...recentConds))
         .all();
       const recentBytes = recent.reduce((acc, r) => acc + r.up + r.down, 0);
+      // per-instance period up/down when filtered (global otherwise)
+      let upBytes = usage.upBytes;
+      let downBytes = usage.downBytes;
+      if (serverId) {
+        const periodConds = [eq(trafficSamples.userId, u.id), gte(trafficSamples.hourStart, usage.periodStart), eq(trafficSamples.serverId, serverId)];
+        const prow = db
+          .select({ up: trafficSamples.upBytes, down: trafficSamples.downBytes })
+          .from(trafficSamples)
+          .where(and(...periodConds))
+          .all();
+        upBytes = prow.reduce((acc, r) => acc + r.up, 0);
+        downBytes = prow.reduce((acc, r) => acc + r.down, 0);
+      }
       return {
         id: u.id,
         username: u.username,
@@ -60,22 +78,27 @@ export function statsRoutes() {
         quotaBytes: u.quotaBytes,
         quotaReset: u.quotaReset,
         usedBytes: usage.usedBytes,
-        upBytes: usage.upBytes,
-        downBytes: usage.downBytes,
+        upBytes,
+        downBytes,
         recentBytes,
         exceeded: usage.exceeded,
         periodStart: usage.periodStart,
         periodEnd: usage.periodEnd,
       };
     });
-    out.sort((a, b) => b.recentBytes - a.recentBytes);
-    return c.json({ users: out, fetchedAt: new Date().toISOString() });
+    const filtered = serverId ? out.filter((r) => r.recentBytes > 0 || r.upBytes > 0 || r.downBytes > 0) : out;
+    filtered.sort((a, b) => b.recentBytes - a.recentBytes);
+    return c.json({ users: filtered, fetchedAt: new Date().toISOString() });
   });
 
   // GET /traffic/summary?days=N — totals per day across all users (dashboard chart)
+  // HYPE-110: optional ?serverId= scopes the series to one instance.
   routes.get("/traffic/summary", (c) => {
     const days = Math.min(Math.max(Number(c.req.query("days") ?? 7), 1), 90);
+    const serverId = c.req.query("serverId") || null;
     const since = daysAgoIso(days);
+    const conds = [gte(trafficSamples.hourStart, since)];
+    if (serverId) conds.push(eq(trafficSamples.serverId, serverId));
     const rows = getDb()
       .select({
         day: trafficSamples.day,
@@ -83,7 +106,7 @@ export function statsRoutes() {
         down: trafficSamples.downBytes,
       })
       .from(trafficSamples)
-      .where(gte(trafficSamples.hourStart, since))
+      .where(and(...conds))
       .all();
     const byDay = new Map<string, { up: number; down: number }>();
     for (const r of rows) {

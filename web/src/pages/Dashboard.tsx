@@ -197,7 +197,7 @@ export default function DashboardPage() {
       <div className="card">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-medium text-zinc-300">服务器实时概览</h2>
-          <a href="#/live-connections" className="text-xs text-indigo-400 hover:underline">
+          <a href="#/monitor/live" className="text-xs text-indigo-400 hover:underline">
             实时连接 →
           </a>
         </div>

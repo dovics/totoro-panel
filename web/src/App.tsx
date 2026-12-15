@@ -5,14 +5,11 @@ import LoginPage from "./pages/Login";
 import DashboardPage from "./pages/Dashboard";
 import ServersPage from "./pages/Servers";
 import ServerDetail from "./pages/ServerDetail";
-import NodesPage from "./pages/Nodes";
-import UsersPage from "./pages/Users";
-import SubsPage from "./pages/Subs";
+import UsersPage, { type UsersTab } from "./pages/Users";
 import LiveConnectionsPage from "./pages/LiveConnections";
 import DevicesPage from "./pages/Devices";
-import TrafficPage from "./pages/Traffic";
+import MonitorPage, { monitorTabFromHash } from "./pages/Monitor";
 import EgressPage from "./pages/Egress";
-import PlaceholderPage from "./pages/Placeholder";
 import SettingsPage, { settingsTabFromHash, type SettingsTab } from "./pages/Settings";
 
 type Route =
@@ -20,31 +17,35 @@ type Route =
   | "servers"
   | "server-detail"
   | "egress"
-  | "live-connections"
+  | "monitor"
   | "devices"
-  | "traffic"
-  | "nodes"
   | "users"
-  | "subs"
   | "settings";
 
-const NAV: { key: Route; label: string; icon: string; phase?: string }[] = [
-  { key: "dashboard", label: "仪表盘", icon: "🏠" },
-  { key: "servers", label: "服务器", icon: "🖧" },
-  { key: "egress", label: "本机出口", icon: "🚪" },
-  { key: "live-connections", label: "实时连接", icon: "📡" },
-  { key: "devices", label: "设备", icon: "📱" },
-  { key: "traffic", label: "流量统计", icon: "📊" },
-  { key: "nodes", label: "节点", icon: "🔗" },
-  { key: "users", label: "用户", icon: "👥" },
-  { key: "subs", label: "订阅", icon: "📮" },
-  { key: "settings", label: "设置", icon: "⚙️" },
+/**
+ * HYPE-110: the sidebar holds grouped destinations only. Nodes moved into
+ * the server detail page, subscriptions became a tab of the users page and
+ * live connections + traffic statistics merged into the 运营监控 page.
+ */
+const NAV_GROUPS: { label: string | null; items: { key: Route; label: string }[] }[] = [
+  { label: null, items: [{ key: "dashboard", label: "仪表盘" }] },
+  { label: "管理对象", items: [{ key: "servers", label: "服务器" }, { key: "users", label: "用户" }] },
+  {
+    label: "运营监控",
+    items: [{ key: "monitor", label: "运营监控" }],
+  },
+  { label: "面板", items: [{ key: "egress", label: "本机代理" }, { key: "devices", label: "设备" }, { key: "settings", label: "设置" }] },
 ];
 
 function currentRoute(): Route {
   const h = location.hash.replace("#/", "");
   if (h.startsWith("servers/")) return "server-detail";
-  if ((NAV as { key: string }[]).some((n) => n.key === h)) return h as Route;
+  if (h === "monitor" || monitorTabFromHash(h) !== null) return "monitor";
+  for (const g of NAV_GROUPS) {
+    for (const n of g.items) {
+      if (n.key === h) return h as Route;
+    }
+  }
   // HYPE-103: 配置快照/审计日志/备份恢复/日志 moved into the Settings page;
   // legacy top-level hashes (#/revisions, #/audit, #/backup, #/logs) stay
   // addressable and map onto the matching settings tab.
@@ -63,12 +64,60 @@ function currentServerId(): string {
   return h.startsWith("servers/") ? decodeURIComponent(h.slice("servers/".length)) : "";
 }
 
+/** Server-detail tab from the hash: #/servers/:id/nodes → "nodes". */
+function currentServerDetailTab(): "overview" | "nodes" {
+  return location.hash.replace("#/", "").endsWith("/nodes") ? "nodes" : "overview";
+}
+
+/** Users-page tab from the hash: #/users/subs → "subs". */
+function currentUsersTab(): UsersTab {
+  return location.hash.replace("#/", "") === "users/subs" ? "subs" : "users";
+}
+
+/**
+ * HYPE-110 legacy-hash redirects. Runs before the first route resolution so
+ * old bookmarks and in-page links keep working:
+ *   #/nodes             → the single SSH server's node tab, else #/servers
+ *   #/subs              → #/users/subs
+ *   #/live-connections  → #/monitor/live
+ *   #/traffic           → #/monitor/traffic
+ */
+function redirectLegacyHash(): boolean {
+  const h = location.hash.replace("#/", "");
+  const swap = (to: string) => {
+    location.hash = to;
+    return true;
+  };
+  if (h === "nodes") {
+    // The node inventory now lives per server. With exactly one SSH server
+    // we can jump straight to its node tab; otherwise send the reader to the
+    // server list to pick one.
+    try {
+      const servers = JSON.parse(sessionStorage.getItem("totoro.servers") ?? "[]") as {
+        id: string;
+        type: string;
+      }[];
+      const ssh = servers.filter((s) => s.type === "ssh");
+      if (ssh.length === 1) return swap(`#/servers/${encodeURIComponent(ssh[0].id)}/nodes`);
+    } catch {
+      /* fall through to #/servers */
+    }
+    return swap("#/servers");
+  }
+  if (h === "subs") return swap("#/users/subs");
+  if (h === "live-connections") return swap("#/monitor/live");
+  if (h === "traffic") return swap("#/monitor/traffic");
+  return false;
+}
+
 export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [username, setUsername] = useState<string | null>(null);
   const [route, setRoute] = useState<Route>(currentRoute());
   const [serverId, setServerId] = useState<string>(currentServerId());
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(currentSettingsTab());
+  const [serverDetailTab, setServerDetailTab] = useState<"overview" | "nodes">(currentServerDetailTab());
+  const [usersTab, setUsersTab] = useState<UsersTab>(currentUsersTab());
   const [servers, setServers] = useState<{ id: string; name: string; type: string }[]>([]);
 
   const refreshAuth = useCallback(async () => {
@@ -94,9 +143,12 @@ export default function App() {
 
   useEffect(() => {
     const onHash = () => {
+      if (redirectLegacyHash()) return;
       setRoute(currentRoute());
       setServerId(currentServerId());
       setSettingsTab(currentSettingsTab());
+      setServerDetailTab(currentServerDetailTab());
+      setUsersTab(currentUsersTab());
       // A 401 anywhere redirects to #/login (see api.ts). Re-evaluate the
       // session so the shell swaps to the login view; this also catches
       // sessions that expire while the user is browsing. Setting the same
@@ -104,6 +156,9 @@ export default function App() {
       if (location.hash.startsWith("#/login")) void refreshAuth();
     };
     window.addEventListener("hashchange", onHash);
+    // One-shot catch-up for a legacy hash present at first paint (the
+    // load-time hashchange event does not fire by itself).
+    if (redirectLegacyHash()) return;
     return () => window.removeEventListener("hashchange", onHash);
   }, [refreshAuth]);
 
@@ -111,7 +166,17 @@ export default function App() {
     if (!authed) return;
     api
       .servers()
-      .then((list) => setServers(list.map((s) => ({ id: s.id, name: s.name, type: s.type }))))
+      .then((list) => {
+        const slim = list.map((s) => ({ id: s.id, name: s.name, type: s.type }));
+        setServers(slim);
+        // Remember the instance list so #/nodes can resolve its redirect
+        // target even on a cold bookmark open.
+        try {
+          sessionStorage.setItem("totoro.servers", JSON.stringify(slim));
+        } catch {
+          /* sessionStorage unavailable — redirect falls back to #/servers */
+        }
+      })
       .catch(() => setServers([]));
   }, [authed]);
 
@@ -125,33 +190,41 @@ export default function App() {
     return <LoginPage onLogin={onLogin} />;
   }
 
+  const activeKey = (key: Route): boolean => {
+    if (key === "users") return route === "users";
+    if (key === "monitor") return route === "monitor";
+    return route === key;
+  };
+
   return (
     <div className="flex min-h-screen">
       {/* sidebar */}
       <aside className="sticky top-0 flex h-screen w-56 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950">
         <div className="flex items-center gap-2 border-b border-zinc-800 px-5 py-4 font-semibold">
-          <span className="text-xl">🍥</span>
           <span>Totoro Panel</span>
         </div>
-        <nav className="flex-1 space-y-1 px-3 py-4">
-          {NAV.map((n) => (
-            <a
-              key={n.key}
-              href={`#/${n.key}`}
-              className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm ${
-                route === n.key
-                  ? "bg-indigo-600/20 text-indigo-300"
-                  : "text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
-              }`}
-            >
-              <span className="w-5 text-center">{n.icon}</span>
-              <span>{n.label}</span>
-              {n.phase && (
-                <span className="ml-auto rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-500">
-                  {n.phase}
-                </span>
+        <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-4">
+          {NAV_GROUPS.map((g, gi) => (
+            <div key={gi} className="space-y-1">
+              {g.label && (
+                <div className="px-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-zinc-600">
+                  {g.label}
+                </div>
               )}
-            </a>
+              {g.items.map((n) => (
+                <a
+                  key={n.key}
+                  href={`#/${n.key}`}
+                  className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm ${
+                    activeKey(n.key)
+                      ? "bg-indigo-600/20 text-indigo-300"
+                      : "text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
+                  }`}
+                >
+                  <span>{n.label}</span>
+                </a>
+              ))}
+            </div>
           ))}
         </nav>
         <div className="border-t border-zinc-800 px-5 py-3 text-xs text-zinc-500">
@@ -170,14 +243,13 @@ export default function App() {
         <ErrorBoundary>
           {route === "dashboard" && <DashboardPage />}
           {route === "servers" && <ServersPage />}
-          {route === "server-detail" && serverId && <ServerDetail serverId={serverId} />}
+          {route === "server-detail" && serverId && (
+            <ServerDetail serverId={serverId} tab={serverDetailTab} />
+          )}
           {route === "egress" && <EgressPage />}
-          {route === "live-connections" && <LiveConnectionsPage servers={servers} />}
+          {route === "monitor" && <MonitorPage servers={servers} />}
           {route === "devices" && <DevicesPage servers={servers} />}
-          {route === "traffic" && <TrafficPage />}
-          {route === "nodes" && <NodesPage />}
-          {route === "users" && <UsersPage />}
-          {route === "subs" && <SubsPage />}
+          {route === "users" && <UsersPage tab={usersTab} />}
           {route === "settings" && (
             <SettingsPage
               onChanged={refreshAuth}

@@ -50,16 +50,27 @@ const TUNNEL_BADGE: Record<string, { cls: string; label: string }> = {
   error: { cls: "badge-red", label: "隧道错误" },
 };
 
-export default function LiveConnectionsPage({ servers }: { servers: { id: string; name: string; type: string }[] }) {
+export default function LiveConnectionsPage({
+  servers,
+  fixedServerId = null,
+  embedded = false,
+}: {
+  servers: { id: string; name: string; type: string }[];
+  /** HYPE-110: when embedded in 运营监控, the instance selector lives in the
+   *  shared filter strip; null falls back to the first SSH server. */
+  fixedServerId?: string | null;
+  /** Hide the page header (title + tunnel badge) when embedded. */
+  embedded?: boolean;
+}) {
   const sshServers = useMemo(() => servers.filter((s) => s.type === "ssh"), [servers]);
-  const [serverId, setServerId] = useState<string>("");
+  const [serverId, setServerId] = useState<string>(fixedServerId ?? "");
   const [data, setData] = useState<LiveConnectionsReply | null>(null);
   const [filter, setFilter] = useState("");
   const [busyConn, setBusyConn] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const wsRef = useRef<WebSocket | null>(null);
 
-  const activeId = serverId || sshServers[0]?.id || "";
+  const activeId = fixedServerId || serverId || sshServers[0]?.id || "";
 
   const ensure = useCallback(
     async (id: string) => {
@@ -159,24 +170,49 @@ export default function LiveConnectionsPage({ servers }: { servers: { id: string
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <h1 className="text-lg font-semibold">实时连接</h1>
+      {!embedded && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <h1 className="text-lg font-semibold">实时连接</h1>
+            {badge && <span className={badge.cls}>{badge.label}</span>}
+            {tunnel?.lastError && (
+              <span className="truncate text-xs text-red-400" title={tunnel.lastError}>
+                {tunnel.lastError}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <select className="input w-52" value={activeId} onChange={(e) => setServerId(e.target.value)}>
+              {sshServers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <input
+              className="input w-56"
+              placeholder="过滤 IP / 域名 / 节点…"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            <button
+              className="btn-ghost"
+              onClick={() => activeId && void ensure(activeId)}
+              title="重建 SSH 监控隧道"
+            >
+              重连隧道
+            </button>
+          </div>
+        </div>
+      )}
+      {embedded && (
+        <div className="flex flex-wrap items-center gap-3">
           {badge && <span className={badge.cls}>{badge.label}</span>}
           {tunnel?.lastError && (
             <span className="truncate text-xs text-red-400" title={tunnel.lastError}>
               {tunnel.lastError}
             </span>
           )}
-        </div>
-        <div className="flex items-center gap-2">
-          <select className="input w-52" value={activeId} onChange={(e) => setServerId(e.target.value)}>
-            {sshServers.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
           <input
             className="input w-56"
             placeholder="过滤 IP / 域名 / 节点…"
@@ -191,7 +227,7 @@ export default function LiveConnectionsPage({ servers }: { servers: { id: string
             重连隧道
           </button>
         </div>
-      </div>
+      )}
 
       {snapshot && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
