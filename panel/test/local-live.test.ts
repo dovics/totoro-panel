@@ -1,6 +1,8 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { app, bootstrap } from "../src/index";
 import { resetDb } from "./helpers";
+import { getDb } from "../src/db";
+import { servers } from "../src/db/schema";
 import { stopAllLocal } from "../src/singbox/supervisor";
 import { ingestConnections, liveSnapshot } from "../src/lib/live";
 import type { ClashConnectionsReply } from "../src/lib/live";
@@ -88,15 +90,28 @@ describe("local-live endpoint (dashboard local proxy card, HYPE-104)", () => {
     expect(body.live).toBeNull();
   });
 
-  test("dashboard-live reports the local row with monitoring=false when idle", async () => {
+  test("dashboard-live omits the local instance (SSH-only overview, HYPE-107)", async () => {
+    // seed one SSH server to prove ssh rows still flow through the endpoint
+    const db = getDb();
+    db.insert(servers).values({
+      id: "srv-ssh",
+      name: "SSH 服务器",
+      type: "ssh",
+      host: "203.0.113.10",
+      publicHost: "203.0.113.10",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }).run();
     const res = await api("GET", "/api/dashboard-live");
     expect(res.status).toBe(200);
     const body = (await res.json()) as { servers: Array<{ serverId: string; type: string; monitoring: boolean; activeConns: number }> };
-    const local = body.servers.find((s) => s.serverId === "local");
-    expect(local).toBeTruthy();
-    expect(local!.type).toBe("local");
-    expect(local!.monitoring).toBe(false);
-    expect(local!.activeConns).toBe(0);
+    // the panel-managed local sing-box must not surface as a server row —
+    // it lives on the dedicated 本机代理 card fed by /api/local-live
+    expect(body.servers.some((s) => s.serverId === "local")).toBe(false);
+    expect(body.servers.map((s) => s.serverId).sort()).toEqual(["srv-ssh"]);
+    expect(body.servers[0]!.type).toBe("ssh");
+    expect(body.servers[0]!.monitoring).toBe(false); // tunnel not connected in tests
+    expect(body.servers[0]!.activeConns).toBe(0);
   });
 
   test("fresh snapshot is surfaced as live data", async () => {

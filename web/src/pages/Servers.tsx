@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { BootstrapProgress } from "../api";
+import type { BootstrapProgress, ServerDrift } from "../api";
 import { useServers, TestBadge, type ServerRow } from "../servers";
 
 /** Full-screen guided setup shown until the first admin account exists. */
@@ -380,6 +380,20 @@ export default function ServersPage() {
   const [testing, setTesting] = useState<Record<string, string | undefined>>({});
   const [wizardFor, setWizardFor] = useState<ServerRow | null>(null);
   const [bootstrapped, setBootstrapped] = useState<Record<string, boolean>>({});
+  // HYPE-109: credential drift per server — drives the 配置滞后 marker.
+  const [driftByServer, setDriftByServer] = useState<Record<string, ServerDrift>>({});
+
+  const refreshDrift = () => {
+    api.configDrift().then(
+      (r) => setDriftByServer(Object.fromEntries(r.servers.map((d) => [d.serverId, d]))),
+      () => undefined,
+    );
+  };
+
+  useEffect(() => {
+    refreshDrift();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const openCreate = () => {
     setEditing(null);
@@ -524,6 +538,19 @@ export default function ServersPage() {
                     <span className={s.type === "local" ? "badge-amber" : "badge-green"}>
                       {s.type === "local" ? "本地实例" : "SSH 远程"}
                     </span>
+                    {/* HYPE-109: drift marker — hover shows why + when detected. */}
+                    {driftByServer[s.id]?.drifted && (
+                      <span
+                        className="badge-red"
+                        title={
+                          `凭证在最后成功下发之后又被修改，运行中的 sing-box 可能仍持有旧凭证。` +
+                          `受影响节点：${driftByServer[s.id].affectedTags.join(", ") || "-"}；` +
+                          `凭证变更时间 ${driftByServer[s.id].lastCredentialChange ? new Date(driftByServer[s.id].lastCredentialChange!).toLocaleString("zh-CN", { hour12: false }) : "-"}`
+                        }
+                      >
+                        配置滞后
+                      </span>
+                    )}
                     <TestBadge server={s} />
                   </div>
                   <p className="mt-1 font-mono text-xs text-zinc-500">

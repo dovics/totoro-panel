@@ -16,16 +16,17 @@
  */
 import { eq } from "drizzle-orm";
 import { getDb } from "../db";
-import { servers, inbounds, userInbound } from "../db/schema";
+import { servers, inbounds, userInbound, configState } from "../db/schema";
 import { applyLocal, type ApplyResult } from "../singbox/apply";
-import { remoteDeploy, type DeployResult } from "../singbox/remote-deploy";
+import { remoteDeploy, renderForServer, type DeployResult } from "../singbox/remote-deploy";
+import { snapshotRevision } from "../singbox/revisions";
 import { recordAudit, type AuditActor } from "./audit";
 
 export type ResyncSummary = {
   /** Server ids that were part of the change set (deduped, order stable). */
   serverIds: string[];
   /** Per-server apply/deploy result. */
-  results: Array<{ serverId: string; ok: boolean; error?: string }>;
+  results: Array<{ serverId: string; ok: boolean; error?: string; revision?: number }>;
   /** True when every touched server re-applied successfully. */
   allOk: boolean;
 };
@@ -109,31 +110,84 @@ export async function reapplyServersForCredentials(
     }
     let result: ApplyResult | DeployResult;
     if (srv.type === "ssh") {
-      result = await remoteDeploy({
-        id: srv.id,
-        name: srv.name,
-        host: srv.host,
-        port: srv.port,
-        username: srv.username,
-        authMode: srv.authMode,
-        secretEnc: srv.secretEnc,
-      });
+      // HYPE-109: render BEFORE deploying so a render error never touches the
+      // remote host, and so the success path can stamp config_state with the
+      // exact JSON that went out — without the stamp the drift detector would
+      // keep flagging the server even though the fresh credential is live.
+      let rendered: ReturnType<typeof renderForServer>;
+      try {
+        rendered = renderForServer(srv.id);
+      } catch (e) {
+        result = { ok: false, stage: "render", error: (e as Error).message };
+        rendered = null as never;
+      }
+      result = rendered
+        ? await remoteDeploy({
+            id: srv.id,
+            name: srv.name,
+            host: srv.host,
+            port: srv.port,
+            username: srv.username,
+            authMode: srv.authMode,
+            secretEnc: srv.secretEnc,
+          })
+        : { ok: false, stage: "render", error: "渲染失败" };
+      if (result.ok) {
+        // Mirror the manual remote-apply route: snapshot + config_state stamp
+        // so revisions/rollback and the drift detector stay uniform for
+        // servers resynced automatically.
+        let revision: number | undefined;
+        try {
+          revision = snapshotRevision({
+            serverId: srv.id,
+            renderedJson: rendered.json,
+            kind: "apply",
+            summary: `凭证变更联动重下发：${opts.reason}`,
+            panelUserId: opts.actor?.id ?? null,
+            panelUsername: opts.actor?.username ?? null,
+          });
+        } catch (e) {
+          console.error("[credential-resync] snapshot failed", e);
+        }
+        const now = new Date().toISOString();
+        const existing = db.select().from(configState).where(eq(configState.serverId, srv.id)).all();
+        if (existing.length) {
+          db.update(configState)
+            .set({ configJson: rendered.json, appliedAt: now, status: "ok", lastError: null })
+            .where(eq(configState.serverId, srv.id))
+            .run();
+        } else {
+          db.insert(configState)
+            .values({ serverId: srv.id, configJson: rendered.json, appliedAt: now, status: "ok", lastError: null })
+            .run();
+        }
+        results.push({ serverId, ok: true, revision });
+      } else {
+        results.push({ serverId, ok: false, error: result.error });
+      }
     } else {
-      result = await applyLocal(serverId, {
+      const local = await applyLocal(serverId, {
         kind: "apply",
         summary: `凭证变更联动重下发：${opts.reason}`,
         actor: opts.actor,
       });
+      result = local;
+      results.push(
+        local.ok
+          ? { serverId, ok: true, revision: local.revision }
+          : { serverId, ok: false, error: local.error },
+      );
     }
-    const ok = result.ok;
-    const error = ok ? undefined : result.error;
-    results.push({ serverId, ok, error });
+    const entry = results[results.length - 1];
+    const ok = entry.ok;
+    const error = ok ? undefined : entry.error;
+    const revision = ok ? entry.revision : undefined;
     recordAudit({
       actor: opts.actor,
       action: ok ? "config.credential-resync" : "config.credential-resync-failed",
       target: `server:${srv.id}`,
       detail: ok
-        ? `凭证变更（${opts.reason}）后已自动重新下发配置`
+        ? `凭证变更（${opts.reason}）后已自动重新下发配置${revision ? `，快照 r${revision}` : ""}`
         : `凭证变更（${opts.reason}）后重新下发失败：${error ?? "未知错误"}`,
       ip: opts.ip ?? null,
     });
