@@ -15,6 +15,9 @@ import { resolveEgressChain, egressPortConflict, LOCAL_SERVER_ID } from "../sing
 import { applyLocal } from "../singbox/apply";
 import { statusLocal, startLocal, stopLocal } from "../singbox/supervisor";
 import { actorFrom, recordAudit } from "../lib/audit";
+import { clashGet } from "../lib/clash-client";
+import { ingestConnections, liveSnapshot } from "../lib/live";
+import type { ClashConnectionsReply } from "../lib/live";
 
 /**
  * Local mixed egress API (HYPE-96).
@@ -230,6 +233,69 @@ export function localEgressRoutes() {
         : null,
     });
   });
+
+/** A snapshot older than this is stale — the instance is down or just restarted. */
+const LOCAL_FRESH_MS = 30_000;
+
+/**
+ * Live data + status for the dashboard's local-proxy card (HYPE-104):
+ * the supervisor state from /api/local-egress/status joined with the
+ * local instance's Clash API /connections snapshot. The snapshot is
+ * pulled inline (no background poller) from the loopback Clash API —
+ * tunnelSocket has a direct branch for local servers — so a stopped
+ * instance simply yields live:null instead of an error.
+ */
+routes.get("/local-live", async (c) => {
+  const db = getDb();
+  const cfg = getLocalEgress();
+  const sup = statusLocal(LOCAL_SERVER_ID);
+  const [state] = db
+    .select()
+    .from(configState)
+    .where(eq(configState.serverId, LOCAL_SERVER_ID))
+    .all();
+  if (sup.running) {
+    try {
+      const reply = await clashGet<ClashConnectionsReply>(LOCAL_SERVER_ID, "/connections", 2_500);
+      ingestConnections(LOCAL_SERVER_ID, reply);
+    } catch {
+      /* unreachable: fall back to whatever snapshot exists (may be stale) */
+    }
+  }
+  const snap = liveSnapshot(LOCAL_SERVER_ID);
+  const fresh =
+    !!snap && Date.now() - new Date(snap.fetchedAt).getTime() < LOCAL_FRESH_MS;
+  return c.json({
+    status: {
+      enabled: cfg.enabled,
+      port: cfg.port,
+      listenHost: cfg.listenHost,
+      running: sup.running,
+      pid: sup.pid ?? null,
+      startedAt: sup.startedAt ?? null,
+      lastError: sup.lastError ?? state?.lastError ?? null,
+      applyStatus: state?.status ?? null,
+      appliedAt: state?.appliedAt ?? null,
+      chain: cfg.chainServerId
+        ? (() => {
+            const r = resolveEgressChain(cfg);
+            return r.ok
+              ? { ok: true as const, tag: (r.outbound as { tag?: string }).tag ?? "" }
+              : { ok: false as const, reason: r.reason };
+          })()
+        : null,
+    },
+    live: fresh
+      ? {
+          fetchedAt: snap.fetchedAt,
+          upBps: snap.upBps,
+          downBps: snap.downBps,
+          activeConns: snap.connections.length,
+          onlineDevices: snap.devices.filter((d) => d.online).length,
+        }
+      : null,
+  });
+});
 
   routes.post("/local-egress/start", async (c) => {
     const r = await startLocal(LOCAL_SERVER_ID);

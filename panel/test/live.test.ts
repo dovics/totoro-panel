@@ -1,14 +1,18 @@
-import { describe, test, expect, beforeAll } from "bun:test";
+import { describe, test, expect, beforeAll, afterEach } from "bun:test";
 import { resetDb } from "./helpers";
 import { bootstrap } from "../src/index";
 import { getDb } from "../src/db";
-import { devices } from "../src/db/schema";
+import { devices, servers } from "../src/db/schema";
+import { eq } from "drizzle-orm";
 import {
   ingestConnections,
   liveSnapshot,
   pollStatus,
   recordPollError,
+  startPoller,
   stopPoller,
+  startLocalPollerSweep,
+  stopLocalPollerSweep,
   type ClashConnectionsReply,
 } from "../src/lib/live";
 
@@ -18,11 +22,22 @@ process.env.TOTORO_ADMIN_PASSWORD = "admin123";
 
 const SERVER_ID = "local";
 
-function replyWith(conns: Array<{ id: string; up: number; down: number; src?: string; host?: string }>): ClashConnectionsReply {
+function replyWith(
+  conns: Array<{
+    id: string;
+    up: number;
+    down: number;
+    src?: string;
+    host?: string;
+    process?: string;
+    processPath?: string;
+  }>,
+  totals?: { downloadTotal: number; uploadTotal: number },
+): ClashConnectionsReply {
   const t = new Date().toISOString();
   return {
-    downloadTotal: 0,
-    uploadTotal: 0,
+    downloadTotal: totals?.downloadTotal ?? 0,
+    uploadTotal: totals?.uploadTotal ?? 0,
     memory: 0,
     connections: conns.map((c) => ({
       id: c.id,
@@ -34,6 +49,8 @@ function replyWith(conns: Array<{ id: string; up: number; down: number; src?: st
         destinationIP: "93.184.216.34",
         destinationPort: "443",
         host: c.host,
+        process: c.process,
+        processPath: c.processPath,
       },
       upload: c.up,
       download: c.down,
@@ -106,5 +123,73 @@ describe("live snapshot ingest", () => {
     recordPollError(SERVER_ID, "tunnel down");
     expect(pollStatus(SERVER_ID).lastPollError).toBe("tunnel down");
     stopPoller(SERVER_ID);
+  });
+});
+
+describe("local live insights (HYPE-105)", () => {
+  afterEach(() => {
+    stopPoller(SERVER_ID);
+  });
+
+  test("snapshot carries cumulative instance totals from the Clash API", () => {
+    const snap = ingestConnections(
+      SERVER_ID,
+      replyWith([{ id: "tot-1", up: 100, down: 200 }], { downloadTotal: 123_456, uploadTotal: 78_900 }),
+    );
+    expect(snap.downloadTotal).toBe(123_456);
+    expect(snap.uploadTotal).toBe(78_900);
+  });
+
+  test("connection view exposes the client process name; null when absent", () => {
+    const snap = ingestConnections(
+      SERVER_ID,
+      replyWith([
+        { id: "p1", up: 0, down: 0, processPath: "C:\\Users\\me\\AppData\\chrome.exe" },
+        { id: "p2", up: 0, down: 0, process: " curl.exe " },
+        { id: "p3", up: 0, down: 0 },
+      ]),
+    );
+    const byId = (id: string) => snap.connections.find((c) => c.id === id);
+    // processPath wins, reduced to the bare file name
+    expect(byId("p1")?.process).toBe("chrome.exe");
+    // bare process names are trimmed
+    expect(byId("p2")?.process).toBe("curl.exe");
+    expect(byId("p3")?.process).toBeNull();
+  });
+
+  test("sweepLocalPollers starts a poller for the local server only", async () => {
+    getDb()
+      .insert(servers)
+      .values({ id: "ssh-test", name: "ssh", type: "ssh", publicHost: "203.0.113.9" })
+      .onConflictDoNothing()
+      .run();
+    try {
+      // sweep starts the local poller immediately; its fetcher returns a
+      // reply so the snapshot exists after the first tick
+      startLocalPollerSweep(10, async () => replyWith([{ id: "sw-1", up: 1, down: 1 }]));
+      stopLocalPollerSweep(); // no periodic timer during tests
+      await Bun.sleep(50);
+
+      expect(liveSnapshot("local")?.connections.length).toBe(1);
+      expect(liveSnapshot("ssh-test")).toBeNull();
+    } finally {
+      getDb().delete(servers).where(eq(servers.id, "ssh-test")).run();
+    }
+  });
+
+  test("local poller loop ingests snapshots via the direct-loopback path", async () => {
+    stopPoller(SERVER_ID);
+    startPoller(SERVER_ID, 10, async () => replyWith([{ id: "loop-1", up: 1, down: 2 }]));
+    await Bun.sleep(50);
+    expect(liveSnapshot(SERVER_ID)?.connections.length).toBe(1);
+  });
+
+  test("local poller records fetch errors instead of dying", async () => {
+    stopPoller(SERVER_ID);
+    startPoller(SERVER_ID, 10, async () => {
+      throw new Error("connection refused");
+    });
+    await Bun.sleep(50);
+    expect(pollStatus(SERVER_ID).lastPollError).toBe("connection refused");
   });
 });

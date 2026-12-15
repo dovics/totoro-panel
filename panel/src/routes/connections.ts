@@ -30,15 +30,18 @@ import {
 import { startSampler, stopSampler } from "../lib/stats";
 import type { ServerAuthMode } from "../lib/server-secrets";
 import {
+  ingestConnections,
   liveSnapshot,
   pollStatus,
   startPoller,
   stopPoller,
   setIngestHook,
+  type ClashConnectionsReply,
 } from "../lib/live";
-import { statusLocal } from "../singbox/supervisor";
-import { fetchConnections, closeConnection } from "../lib/clash-client";
+import { clashGet, fetchConnections, closeConnection } from "../lib/clash-client";
 import { addClient, removeClient, clientCount, fanoutSnapshot } from "../lib/ws-hub";
+import { statusLocal } from "../singbox/supervisor";
+import { LOCAL_SERVER_ID } from "../singbox/egress";
 
 /**
  * Register the WS fan-out hook for one server (called from ensureMonitoring).
@@ -48,6 +51,26 @@ function hookFanout(serverId: string): void {
 }
 
 const POLL_INTERVAL_MS = 1_000;
+
+/** A local-instance snapshot older than this counts as stale (no live data). */
+const LOCAL_FRESH_MS = 30_000;
+
+/**
+ * One inline /connections fetch+ingest for the local sing-box instance
+ * (HYPE-104). Local servers have no SSH tunnel — their Clash API is plain
+ * loopback (see tunnelSocket's direct branch) — so instead of a background
+ * poller the dashboard refreshes the snapshot right inside its own
+ * /api/dashboard-live request (~3s cadence). Fails silently when the
+ * instance is down; the snapshot then just goes stale.
+ */
+async function refreshLocalSnapshot(): Promise<void> {
+  try {
+    const reply = await clashGet<ClashConnectionsReply>(LOCAL_SERVER_ID, "/connections", 2_500);
+    ingestConnections(LOCAL_SERVER_ID, reply);
+  } catch {
+    /* instance unreachable — dashboard falls back to the idle/empty state */
+  }
+}
 
 type SshServer = {
   id: string;
@@ -296,32 +319,56 @@ export function connectionRoutes() {
   // ---- dashboard aggregates ----------------------------------------------------------
 
   // GET /dashboard-live — per-server rates / devices / connections for the homepage
-  routes.get("/dashboard-live", (c) => {
+  routes.get("/dashboard-live", async (c) => {
     const db = getDb();
     const rows = db.select().from(servers).all();
-    const out = rows.map((s) => {
+    const out: Array<{
+      serverId: string;
+      name: string;
+      type: string;
+      tunnelStatus: string | null;
+      monitoring: boolean;
+      upBps: number;
+      downBps: number;
+      activeConns: number;
+      onlineDevices: number;
+    }> = [];
+    for (const s of rows) {
+      if (s.type === "local") {
+        // No SSH tunnel for the local instance: pull live data inline while
+        // the supervisor reports the process running (HYPE-104). Without
+        // this the local row always showed monitoring=false and zero rates.
+        const sup = statusLocal(LOCAL_SERVER_ID);
+        if (sup.running) await refreshLocalSnapshot();
+      }
       const snap = liveSnapshot(s.id);
       const st = tunnelState(s.id);
       // HYPE-104: the local instance has no SSH tunnel — its health comes
-      // from the local supervisor instead, so the dashboard can show
-      // run state without polling a second endpoint.
+      // from the local supervisor instead, so the dashboard can show run
+      // state without polling a second endpoint.
       const local = s.type === "local" ? statusLocal(s.id) : null;
-      return {
+      const fresh =
+        !!snap && Date.now() - new Date(snap.fetchedAt).getTime() < LOCAL_FRESH_MS;
+      // SSH: the tunnel being up means live data flows. Local: only a fresh
+      // snapshot counts — stale data (instance stopped) reports as zeroes.
+      const monitoring = s.type === "local" ? fresh : st?.status === "connected";
+      const live = s.type === "local" && !fresh ? null : snap;
+      out.push({
         serverId: s.id,
         name: s.name,
         type: s.type,
         tunnelStatus: st?.status ?? null,
-        monitoring: st?.status === "connected",
+        monitoring,
         localRunning: local ? local.running : null,
         localPid: local?.pid ?? null,
         localStartedAt: local?.startedAt ?? null,
         localLastError: local?.lastError ?? null,
-        upBps: snap?.upBps ?? 0,
-        downBps: snap?.downBps ?? 0,
-        activeConns: snap?.connections.length ?? 0,
-        onlineDevices: snap?.devices.filter((d) => d.online).length ?? 0,
-      };
-    });
+        upBps: live?.upBps ?? 0,
+        downBps: live?.downBps ?? 0,
+        activeConns: live?.connections.length ?? 0,
+        onlineDevices: live?.devices.filter((d) => d.online).length ?? 0,
+      });
+    }
     return c.json({ servers: out, fetchedAt: new Date().toISOString() });
   });
 

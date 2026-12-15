@@ -308,9 +308,8 @@ export default function EgressPage() {
         </div>
       </div>
 
-      {status?.running && (
-        <LocalProxyInsights />
-      )}
+      {/* 本机实时流量洞察 (HYPE-105)：客户端 TOP + 目标 TOP，实例运行时显示 */}
+      {status?.running && <LocalProxyInsights />}
     </div>
   );
 }

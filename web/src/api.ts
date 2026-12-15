@@ -235,6 +235,8 @@ export type LiveDevice = {
 export type LiveConnection = {
   id: string;
   source: string;
+  /** Client process name when known (local Clash API reports it). */
+  process: string | null;
   dest: string;
   network: string;
   inboundTag: string;
@@ -255,6 +257,9 @@ export type LiveSnapshot = {
   fetchedAt: string;
   upBps: number;
   downBps: number;
+  /** Cumulative instance counters from the Clash API (since instance start). */
+  downloadTotal: number;
+  uploadTotal: number;
   devices: LiveDevice[];
   connections: LiveConnection[];
 };
@@ -295,6 +300,22 @@ export type DashboardLiveRow = {
   downBps: number;
   activeConns: number;
   onlineDevices: number;
+};
+
+/**
+ * Local proxy status for the dashboard card (HYPE-104): supervisor state
+ * (from /api/local-egress/status) joined with the local instance's live
+ * connection snapshot (fetched from its loopback Clash API).
+ */
+export type LocalLiveStatus = {
+  status: LocalEgressStatus;
+  live: {
+    fetchedAt: string;
+    upBps: number;
+    downBps: number;
+    activeConns: number;
+    onlineDevices: number;
+  } | null;
 };
 
 export type ConfigRevisionMeta = {
@@ -705,6 +726,7 @@ export const api = {
     req<{ ok: boolean }>("DELETE", `/api/servers/${serverId}/clash/connections/${connId}`),
   dashboardLive: () =>
     req<{ servers: DashboardLiveRow[]; fetchedAt: string }>("GET", `/api/dashboard-live`),
+  localLive: () => req<LocalLiveStatus>("GET", `/api/local-live`),
 
   // inbounds (consumed by M2a-2 pages); pass "" for all instances
   inbounds: (serverId: string) =>

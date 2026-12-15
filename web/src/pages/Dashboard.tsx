@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type AuditEntry, type ConfigDriftResponse, type DashboardLiveRow, type TrafficOverviewRow } from "../api";
+import { api, type AuditEntry, type ConfigDriftResponse, type DashboardLiveRow, type LocalEgressStatus, type LocalLiveStatus, type TrafficOverviewRow } from "../api";
 import { fmtBytes, fmtRate } from "./LiveConnections";
 
 type PlatformInfo = { version: string; node: string; bun: string | null; uptimeSec: number };
@@ -11,6 +11,15 @@ const TUNNEL_LABEL: Record<string, { cls: string; text: string }> = {
   error: { cls: "badge-red", text: "隧道错误" },
 };
 
+/** Chain-target display for the local proxy card (mirrors the Egress page). */
+function chainLabel(status: LocalEgressStatus): { text: string; cls: string } {
+  if (!status.enabled) return { text: "未启用", cls: "text-zinc-500" };
+  if (status.chain === null) return { text: "未配置（直连）", cls: "text-amber-400" };
+  return status.chain.ok
+    ? { text: `✓ ${status.chain.tag}`, cls: "text-emerald-400" }
+    : { text: `✗ ${status.chain.reason}`, cls: "text-red-400" };
+}
+
 export default function DashboardPage() {
   const [servers, setServers] = useState<{ id: string; name: string; type: string }[]>([]);
   const [states, setStates] = useState<Record<string, { running: boolean; status: string | null }>>({});
@@ -20,11 +29,20 @@ export default function DashboardPage() {
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [traffic, setTraffic] = useState<TrafficOverviewRow[]>([]);
   const [platform, setPlatform] = useState<PlatformInfo | null>(null);
+  const [localLive, setLocalLive] = useState<LocalLiveStatus | null>(null);
 
   const refreshLive = useCallback(async () => {
     try {
       const r = await api.dashboardLive();
       setLive(r.servers);
+    } catch {
+      /* best-effort */
+    }
+  }, []);
+
+  const refreshLocal = useCallback(async () => {
+    try {
+      setLocalLive(await api.localLive());
     } catch {
       /* best-effort */
     }
@@ -81,12 +99,16 @@ export default function DashboardPage() {
     })();
   }, []);
 
-  // live rates / devices refresh every 3s
+  // live rates / devices refresh every 3s (local proxy card rides the same cadence)
   useEffect(() => {
     void refreshLive();
-    const t = setInterval(() => void refreshLive(), 3000);
+    void refreshLocal();
+    const t = setInterval(() => {
+      void refreshLive();
+      void refreshLocal();
+    }, 3000);
     return () => clearInterval(t);
-  }, [refreshLive]);
+  }, [refreshLive, refreshLocal]);
 
   const sshCount = servers.filter((s) => s.type === "ssh").length;
   const drifted = drift?.drifted ?? [];
@@ -244,11 +266,76 @@ export default function DashboardPage() {
         )}
       </div>
 
+      <div className="card">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-medium text-zinc-300">本机代理</h2>
+          <a href="#/egress" className="text-xs text-indigo-400 hover:underline">
+            本机出口设置 →
+          </a>
+        </div>
+        {(() => {
+          const st = localLive?.status;
+          const live = localLive?.live ?? null;
+          if (!st) return <div className="text-sm text-zinc-500">加载中…</div>;
+          if (!st.enabled && !st.running) {
+            return (
+              <div className="text-sm text-zinc-500">
+                本机代理未启用。可在{" "}
+                <a href="#/egress" className="text-indigo-400 hover:underline">本机出口</a>
+                {" "}页面开启混合入站。
+              </div>
+            );
+          }
+          return (
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`inline-block h-2 w-2 rounded-full ${st.running ? "bg-emerald-400" : "bg-zinc-600"}`}
+                  />
+                  <span className={`font-medium ${st.running ? "text-emerald-400" : "text-red-400"}`}>
+                    {st.running ? "运行中" : "已停止"}
+                  </span>
+                  {st.running && st.pid != null && (
+                    <span className="text-xs text-zinc-600">PID {st.pid}</span>
+                  )}
+                </div>
+                <div className="mt-0.5 text-xs text-zinc-600">本地 sing-box 进程</div>
+              </div>
+              <div>
+                <div className="font-mono text-sm text-zinc-300">
+                  {st.enabled ? `${st.listenHost}:${st.port}` : "—"}
+                </div>
+                <div className="mt-0.5 text-xs text-zinc-600">监听地址（HTTP + SOCKS）</div>
+              </div>
+              <div>
+                <div className={`font-mono text-sm ${chainLabel(st).cls}`}>{chainLabel(st).text}</div>
+                <div className="mt-0.5 text-xs text-zinc-600">链路目标</div>
+              </div>
+              <div>
+                <div className="flex items-baseline gap-3 font-mono text-sm">
+                  <span className="text-emerald-400">↑ {fmtRate(live?.upBps ?? 0)}</span>
+                  <span className="text-sky-400">↓ {fmtRate(live?.downBps ?? 0)}</span>
+                </div>
+                <div className="mt-0.5 text-xs text-zinc-600">
+                  {live ? `实时速率 · ${live.activeConns} 条活跃连接` : "实时速率 · 无数据（实例未运行或刚启动）"}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+        {localLive?.status.lastError && (
+          <div className="mt-2 rounded-lg bg-red-950/40 p-2 text-xs text-red-400">
+            {localLive.status.lastError}
+          </div>
+        )}
+      </div>
+
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="card">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="text-sm font-medium text-zinc-300">最近动态</h2>
-            <a href="#/audit" className="text-xs text-indigo-400 hover:underline">全部审计 →</a>
+            <a href="#/settings/audit" className="text-xs text-indigo-400 hover:underline">全部审计 →</a>
           </div>
           {audit.length === 0 ? (
             <div className="text-sm text-zinc-500">暂无记录。</div>

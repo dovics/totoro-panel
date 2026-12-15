@@ -8,16 +8,12 @@ import ServerDetail from "./pages/ServerDetail";
 import NodesPage from "./pages/Nodes";
 import UsersPage from "./pages/Users";
 import SubsPage from "./pages/Subs";
-import AuditPageView from "./pages/Audit";
-import RevisionsPage from "./pages/Revisions";
-import BackupPage from "./pages/Backup";
 import LiveConnectionsPage from "./pages/LiveConnections";
 import DevicesPage from "./pages/Devices";
-import LogsPage from "./pages/Logs";
 import TrafficPage from "./pages/Traffic";
 import EgressPage from "./pages/Egress";
 import PlaceholderPage from "./pages/Placeholder";
-import SettingsPage from "./pages/Settings";
+import SettingsPage, { settingsTabFromHash, type SettingsTab } from "./pages/Settings";
 
 type Route =
   | "dashboard"
@@ -30,24 +26,12 @@ type Route =
   | "nodes"
   | "users"
   | "subs"
-  | "revisions"
-  | "audit"
-  | "backup"
-  | "logs"
   | "settings";
-
-/** Routes folded into the Settings page as tabs (HYPE-103). */
-const SETTINGS_TABS: Exclude<Route, "settings" | "server-detail">[] = [
-  "revisions",
-  "audit",
-  "backup",
-  "logs",
-];
 
 const NAV: { key: Route; label: string; icon: string; phase?: string }[] = [
   { key: "dashboard", label: "仪表盘", icon: "🏠" },
   { key: "servers", label: "服务器", icon: "🖧" },
-  { key: "egress", label: "本机代理", icon: "🚪" },
+  { key: "egress", label: "本机出口", icon: "🚪" },
   { key: "live-connections", label: "实时连接", icon: "📡" },
   { key: "devices", label: "设备", icon: "📱" },
   { key: "traffic", label: "流量统计", icon: "📊" },
@@ -61,10 +45,16 @@ function currentRoute(): Route {
   const h = location.hash.replace("#/", "");
   if (h.startsWith("servers/")) return "server-detail";
   if ((NAV as { key: string }[]).some((n) => n.key === h)) return h as Route;
-  // HYPE-103: legacy deep links (#/revisions, #/audit, #/backup, #/logs)
-  // still resolve — they now land on the matching Settings tab.
-  if ((SETTINGS_TABS as string[]).includes(h)) return "settings";
+  // HYPE-103: 配置快照/审计日志/备份恢复/日志 moved into the Settings page;
+  // legacy top-level hashes (#/revisions, #/audit, #/backup, #/logs) stay
+  // addressable and map onto the matching settings tab.
+  if (settingsTabFromHash(h) !== null) return "settings";
   return "dashboard";
+}
+
+/** Current settings tab from the hash; legacy hashes map to their tab. */
+function currentSettingsTab(): SettingsTab {
+  return settingsTabFromHash(location.hash.replace("#/", "")) ?? "account";
 }
 
 /** Extract the :id suffix of a #/servers/<id> hash, if present. */
@@ -78,15 +68,8 @@ export default function App() {
   const [username, setUsername] = useState<string | null>(null);
   const [route, setRoute] = useState<Route>(currentRoute());
   const [serverId, setServerId] = useState<string>(currentServerId());
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(currentSettingsTab());
   const [servers, setServers] = useState<{ id: string; name: string; type: string }[]>([]);
-
-  // HYPE-103: a legacy #/revisions|#audit|#backup|#logs hash selects the
-  // Settings page with that tab pre-opened; other hashes clear the tab.
-  const settingsTabFromHash = (): string | null => {
-    const h = location.hash.replace("#/", "");
-    return (SETTINGS_TABS as string[]).includes(h) ? h : null;
-  };
-  const [settingsTab, setSettingsTab] = useState<string | null>(settingsTabFromHash);
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -113,7 +96,7 @@ export default function App() {
     const onHash = () => {
       setRoute(currentRoute());
       setServerId(currentServerId());
-      setSettingsTab(settingsTabFromHash());
+      setSettingsTab(currentSettingsTab());
       // A 401 anywhere redirects to #/login (see api.ts). Re-evaluate the
       // session so the shell swaps to the login view; this also catches
       // sessions that expire while the user is browsing. Setting the same
@@ -195,16 +178,11 @@ export default function App() {
           {route === "nodes" && <NodesPage />}
           {route === "users" && <UsersPage />}
           {route === "subs" && <SubsPage />}
-          {route === "revisions" && <RevisionsPage />}
-          {route === "audit" && <AuditPageView />}
-          {route === "backup" && <BackupPage />}
-          {route === "logs" && <LogsPage servers={servers} />}
           {route === "settings" && (
             <SettingsPage
               onChanged={refreshAuth}
-              servers={servers}
               tab={settingsTab}
-              onTabChange={setSettingsTab}
+              servers={servers}
             />
           )}
         </ErrorBoundary>
