@@ -1,11 +1,14 @@
 import { Hono } from "hono";
 import { getDb } from "../db";
-import { configState } from "../db/schema";
+import { servers, configState } from "../db/schema";
 import { eq } from "drizzle-orm";
 import { applyLocal, currentConfig, renderForServer } from "../singbox/apply";
+import { remoteDeploy, renderForServer as renderForRemote } from "../singbox/remote-deploy";
+import type { ServerAuthMode } from "../lib/server-secrets";
 import { statusLocal, startLocal, stopLocal } from "../singbox/supervisor";
 import { actorFrom, recordAudit } from "../lib/audit";
 import { detectDrift, driftedServers } from "../lib/drift";
+import { snapshotRevision } from "../singbox/revisions";
 
 export function singboxRoutes() {
   const routes = new Hono();
@@ -50,6 +53,130 @@ export function singboxRoutes() {
       return c.json({ ok: true, warnings: result.warnings, revision: result.revision });
     } catch (e) {
       return c.json({ ok: false, stage: "render", error: (e as Error).message }, 500);
+    }
+  });
+
+  // POST /api/servers/:id/sync-config — HYPE-109 one-click drift sync. Reuses
+  // the HYPE-99 re-deploy pipeline (applyLocal for local servers, remoteDeploy
+  // over SSH otherwise), stamps config_state on success (re-running the drift
+  // check afterwards must report clean), and records the audit entry.
+  routes.post("/servers/:id/sync-config", async (c) => {
+    const serverId = c.req.param("id");
+    const actor = actorFrom(c);
+    const ip = c.req.header("x-forwarded-for") ?? null;
+    const db = getDb();
+    const [srv] = db.select().from(servers).where(eq(servers.id, serverId)).all();
+    if (!srv) return c.json({ ok: false, stage: "render", error: "服务器不存在" }, 404);
+
+    const isSsh = srv.type === "ssh";
+    // Render first so render errors never touch a remote host.
+    let rendered: { json: string; warnings: string[] } | null = null;
+    try {
+      rendered = isSsh ? renderForRemote(serverId) : null;
+      if (!isSsh) rendered = { json: "", warnings: [] }; // applyLocal renders internally
+    } catch (e) {
+      recordAudit({
+        actor,
+        action: "config.sync",
+        target: `server:${serverId}`,
+        detail: `一键同步失败（render）：${(e as Error).message}`,
+        ip,
+      });
+      return c.json({ ok: false, stage: "render", error: (e as Error).message, warnings: [] }, 422);
+    }
+
+    const summary = "一键同步下发（配置漂移处理）";
+    if (isSsh) {
+      const target = {
+        id: srv.id,
+        name: srv.name,
+        host: srv.host,
+        port: srv.port,
+        username: srv.username,
+        authMode: srv.authMode as ServerAuthMode,
+        secretEnc: srv.secretEnc,
+      };
+      const result = await remoteDeploy(target);
+      if (!result.ok) {
+        recordAudit({
+          actor,
+          action: "config.sync",
+          target: `server:${serverId}`,
+          detail: `一键同步失败（${result.stage}）：${result.error?.slice(-300) ?? "未知错误"}`,
+          ip,
+        });
+        return c.json({ ok: false, stage: result.stage, error: result.error, warnings: [] }, 422);
+      }
+      // Mirror the remote-apply route: snapshot + config_state stamp so the
+      // drift detector clears on the next check.
+      let revision: number | undefined;
+      try {
+        revision = snapshotRevision({
+          serverId,
+          renderedJson: rendered!.json,
+          kind: "apply",
+          summary,
+          panelUserId: actor?.id ?? null,
+          panelUsername: actor?.username ?? null,
+        });
+      } catch (e) {
+        console.error("[sync-config] snapshot failed", e);
+      }
+      const now = new Date().toISOString();
+      const existing = db.select().from(configState).where(eq(configState.serverId, serverId)).all();
+      if (existing.length) {
+        db.update(configState)
+          .set({ configJson: rendered!.json, appliedAt: now, status: "ok", lastError: null })
+          .where(eq(configState.serverId, serverId))
+          .run();
+      } else {
+        db.insert(configState)
+          .values({ serverId, configJson: rendered!.json, appliedAt: now, status: "ok", lastError: null })
+          .run();
+      }
+      recordAudit({
+        actor,
+        action: "config.sync",
+        target: `server:${serverId}`,
+        detail: `一键同步成功（SSH 远程下发）${revision ? `，快照 r${revision}` : ""}${result.warnings.length ? `（警告：${result.warnings.join("；")}）` : ""}`,
+        ip,
+      });
+      return c.json({ ok: true, warnings: result.warnings, revision, mode: "ssh" });
+    }
+
+    // local server: applyLocal already renders/checks/writes/restarts/snapshots
+    try {
+      const result = await applyLocal(serverId, { kind: "apply", summary, actor });
+      if (!result.ok) {
+        recordAudit({
+          actor,
+          action: "config.sync",
+          target: `server:${serverId}`,
+          detail: `一键同步失败（${result.stage}）：${result.error}`,
+          ip,
+        });
+        return c.json(
+          { ok: false, stage: result.stage, error: result.error, warnings: result.warnings ?? [] },
+          422,
+        );
+      }
+      recordAudit({
+        actor,
+        action: "config.sync",
+        target: `server:${serverId}`,
+        detail: `一键同步成功${result.revision ? `，快照 r${result.revision}` : ""}${result.warnings.length ? `（警告：${result.warnings.join("；")}）` : ""}`,
+        ip,
+      });
+      return c.json({ ok: true, warnings: result.warnings, revision: result.revision, mode: "local" });
+    } catch (e) {
+      recordAudit({
+        actor,
+        action: "config.sync",
+        target: `server:${serverId}`,
+        detail: `一键同步失败：${(e as Error).message}`,
+        ip,
+      });
+      return c.json({ ok: false, stage: "render", error: (e as Error).message, warnings: [] }, 500);
     }
   });
 

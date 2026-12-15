@@ -585,6 +585,17 @@ export const api = {
     req<ConfigDriftResponse>("GET", "/api/config-drift"),
   apply: (id: string) =>
     req<{ ok: boolean; warnings: string[] }>("POST", `/api/servers/${id}/apply`),
+  // HYPE-109: one-click drift sync — re-push the current expected config and
+  // restart the server's sing-box, clearing the drift flag on success.
+  syncConfig: (id: string) =>
+    req<{
+      ok: boolean;
+      warnings: string[];
+      revision?: number;
+      mode?: "local" | "ssh";
+      stage?: string;
+      error?: string;
+    }>("POST", `/api/servers/${id}/sync-config`),
   configPreview: (id: string) =>
     req<{ ok: boolean; json: unknown; warnings: string[] }>(
       "GET",

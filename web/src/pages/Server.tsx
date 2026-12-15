@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type ConfigState, type Server, type TunnelState } from "../api";
 import RemoteServerPage from "./RemoteServer";
+import { DriftSyncCard } from "../components/DriftSyncCard";
 
 const TUNNEL_BADGE: Record<string, { cls: string; label: string }> = {
   connected: { cls: "badge-green", label: "监控隧道已连接" },
@@ -133,6 +134,8 @@ export default function ServerPage() {
       ))}
 
       <div className="space-y-4">
+      {/* HYPE-109: drift notice + one-click sync for the local instance. */}
+      {local && <DriftSyncCard serverId={local.id} onSynced={refresh} />}
       <div className="card">
         <div className="flex items-start justify-between gap-4">
           <div>

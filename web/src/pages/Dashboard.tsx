@@ -139,8 +139,8 @@ export default function DashboardPage() {
       <h1 className="text-lg font-semibold">仪表盘</h1>
       {egressDegraded && (
         <div className="rounded-xl border border-amber-900/60 bg-amber-950/40 p-4 text-sm text-amber-300">
-          ⚠ 本机出口已降级为 direct：{egressDegraded}。发往本机混合端口的代理流量正直接从面板主机出网，不经代理节点。请在{" "}
-          <a href="#/egress" className="underline hover:text-amber-200">本机出口</a>{" "}页修复链路目标或重新应用配置。
+          ⚠ 本机代理已降级为 direct：{egressDegraded}。发往本机混合端口的代理流量正直接从面板主机出网，不经代理节点。请在{" "}
+          <a href="#/egress" className="underline hover:text-amber-200">本机代理</a>{" "}页修复链路目标或重新应用配置。
         </div>
       )}
       {drifted.length > 0 && (
@@ -154,7 +154,13 @@ export default function DashboardPage() {
           <ul className="mt-2 space-y-1">
             {drifted.map((d) => (
               <li key={d.serverId} className="text-xs text-red-300">
-                <a href={`#/servers/${d.serverId}`} className="hover:underline">
+                {/* HYPE-109: alarm entry clicks through to where the sync
+                    happens — the server detail page (本机代理 for the local
+                    instance, which has no detail route). */}
+                <a
+                  href={d.serverId === "local" || d.serverType === "local" ? "#/egress" : `#/servers/${d.serverId}`}
+                  className="font-medium hover:underline"
+                >
                   {d.serverName}
                 </a>{" "}
                 <span className="text-red-400/70">
@@ -228,7 +234,12 @@ export default function DashboardPage() {
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate font-medium">{s.name}</span>
                     <span className="flex items-center gap-1">
-                      {isDrifted && <span className="badge-red" title="凭证已变更但配置未重新下发">配置滞后</span>}
+                      {isDrifted && (
+                        /* HYPE-109: the drift marker itself jumps to the detail page. */
+                        <a href={`#/servers/${s.serverId}`} className="badge-red hover:underline" title="凭证已变更但配置未重新下发，点击进入服务器详情处理">
+                          配置滞后
+                        </a>
+                      )}
                       {badge ? (
                         <span className={badge.cls}>{badge.text}</span>
                       ) : (
@@ -254,7 +265,7 @@ export default function DashboardPage() {
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-medium text-zinc-300">本机代理</h2>
           <a href="#/egress" className="text-xs text-indigo-400 hover:underline">
-            本机出口设置 →
+            本机代理设置 →
           </a>
         </div>
         {(() => {
@@ -265,7 +276,7 @@ export default function DashboardPage() {
             return (
               <div className="text-sm text-zinc-500">
                 本机代理未启用。可在{" "}
-                <a href="#/egress" className="text-indigo-400 hover:underline">本机出口</a>
+                <a href="#/egress" className="text-indigo-400 hover:underline">本机代理</a>
                 {" "}页面开启混合入站。
               </div>
             );
