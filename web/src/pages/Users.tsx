@@ -1,20 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type Inbound, type ProxyUser, type Server } from "../api";
-import SubsPage from "./Subs";
 
 /**
- * 用户页 (HYPE-110): two hash-addressed tabs —
- *   #/users        用户管理 (default)
- *   #/users/subs   订阅管理 (moved here from the former #/subs page)
- * The App shell passes the active tab down; switching updates the hash so
- * bookmarks and in-page links keep working.
+ * 用户管理区块。HYPE-113: 用户不再有独立页面/Tab — 作为「订阅」页
+ * (#/subs) 的第一个区块渲染，与订阅 Token、分流档案同页联动。
+ *
+ * App 不再直接引用本文件；由 pages/Subs.tsx 引入。
  */
-export type UsersTab = "users" | "subs";
-
-const USERS_TABS: { key: UsersTab; label: string }[] = [
-  { key: "users", label: "用户" },
-  { key: "subs", label: "订阅" },
-];
 
 /** Loopback addresses that can never work in a client subscription. */
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -31,39 +23,7 @@ function fmtBytes(n: number): string {
   return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
-export default function UsersPage({ tab: activeTab = "users" }: { tab?: UsersTab } = {}) {
-  const switchTab = (t: UsersTab) => {
-    location.hash = t === "subs" ? "#/users/subs" : "#/users";
-  };
-
-  return (
-    <div className="space-y-4">
-      <div className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-900/60 p-1">
-        {USERS_TABS.map((t) => (
-          <button
-            key={t.key}
-            onClick={() => switchTab(t.key)}
-            className={`rounded-md px-3 py-1.5 text-sm ${
-              activeTab === t.key
-                ? "bg-indigo-600/30 text-indigo-200"
-                : "text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {activeTab === "subs" ? (
-        <SubsPage />
-      ) : (
-        <UsersSection />
-      )}
-    </div>
-  );
-}
-
-function UsersSection() {
+export default function UsersSection() {
   const [users, setUsers] = useState<ProxyUser[]>([]);
   const [inbounds, setInbounds] = useState<Inbound[]>([]);
   const [servers, setServers] = useState<Server[]>([]);
@@ -298,7 +258,7 @@ function UsersSection() {
             <div className="flex flex-wrap gap-2">
               {inbounds.length === 0 && (
                 <span className="text-sm text-zinc-500">
-                  尚无入站，请先到「节点」页创建（保存后勾选才生效）
+                  尚无入站，请先到「服务器」详情页的「节点」区创建（保存后勾选才生效）
                 </span>
               )}
               {inbounds.map((inb) => (

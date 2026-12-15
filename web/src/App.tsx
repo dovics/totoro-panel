@@ -5,7 +5,7 @@ import LoginPage from "./pages/Login";
 import DashboardPage from "./pages/Dashboard";
 import ServersPage from "./pages/Servers";
 import ServerDetail from "./pages/ServerDetail";
-import UsersPage, { type UsersTab } from "./pages/Users";
+import SubsPage from "./pages/Subs";
 import LiveConnectionsPage from "./pages/LiveConnections";
 import DevicesPage from "./pages/Devices";
 import MonitorPage, { monitorTabFromHash } from "./pages/Monitor";
@@ -19,17 +19,17 @@ type Route =
   | "egress"
   | "monitor"
   | "devices"
-  | "users"
+  | "subs"
   | "settings";
 
 /**
- * HYPE-110: the sidebar holds grouped destinations only. Nodes moved into
- * the server detail page, subscriptions became a tab of the users page and
- * live connections + traffic statistics merged into the 运营监控 page.
+ * HYPE-110: the sidebar holds grouped destinations only. HYPE-113 merged the
+ * remaining split surfaces: users + subscriptions are one 订阅 page, and the
+ * server detail page hosts overview + nodes in a single view (no tabs).
  */
 const NAV_GROUPS: { label: string | null; items: { key: Route; label: string }[] }[] = [
   { label: null, items: [{ key: "dashboard", label: "仪表盘" }] },
-  { label: "管理对象", items: [{ key: "servers", label: "服务器" }, { key: "users", label: "用户" }] },
+  { label: "管理对象", items: [{ key: "servers", label: "服务器" }, { key: "subs", label: "订阅" }] },
   {
     label: "运营监控",
     items: [{ key: "monitor", label: "运营监控" }],
@@ -41,7 +41,9 @@ function currentRoute(): Route {
   const h = location.hash.replace("#/", "");
   if (h.startsWith("servers/")) return "server-detail";
   if (h === "monitor" || monitorTabFromHash(h) !== null) return "monitor";
-  if (h === "users" || h === "users/subs") return "users";
+  // HYPE-113: users lives inside the subs page; legacy user hashes resolve
+  // here too (redirectLegacyHash normalizes them, this covers first paint).
+  if (h === "subs" || h === "users" || h === "users/subs") return "subs";
   for (const g of NAV_GROUPS) {
     for (const n of g.items) {
       if (n.key === h) return h as Route;
@@ -65,21 +67,11 @@ function currentServerId(): string {
   return h.startsWith("servers/") ? decodeURIComponent(h.slice("servers/".length)) : "";
 }
 
-/** Server-detail tab from the hash: #/servers/:id/nodes → "nodes". */
-function currentServerDetailTab(): "overview" | "nodes" {
-  return location.hash.replace("#/", "").endsWith("/nodes") ? "nodes" : "overview";
-}
-
-/** Users-page tab from the hash: #/users/subs → "subs". */
-function currentUsersTab(): UsersTab {
-  return location.hash.replace("#/", "") === "users/subs" ? "subs" : "users";
-}
-
 /**
  * HYPE-110 legacy-hash redirects. Runs before the first route resolution so
  * old bookmarks and in-page links keep working:
- *   #/nodes             → the single SSH server's node tab, else #/servers
- *   #/subs              → #/users/subs
+ *   #/nodes             → the single SSH server's detail view, else #/servers
+ *   #/users, #/users/subs → #/subs (HYPE-113: 用户并入订阅页)
  *   #/live-connections  → #/monitor/live
  *   #/traffic           → #/monitor/traffic
  */
@@ -99,13 +91,13 @@ function redirectLegacyHash(): boolean {
         type: string;
       }[];
       const ssh = servers.filter((s) => s.type === "ssh");
-      if (ssh.length === 1) return swap(`#/servers/${encodeURIComponent(ssh[0].id)}/nodes`);
+      if (ssh.length === 1) return swap(`#/servers/${encodeURIComponent(ssh[0].id)}`);
     } catch {
       /* fall through to #/servers */
     }
     return swap("#/servers");
   }
-  if (h === "subs") return swap("#/users/subs");
+  if (h === "users" || h === "users/subs") return swap("#/subs");
   if (h === "live-connections") return swap("#/monitor/live");
   if (h === "traffic") return swap("#/monitor/traffic");
   return false;
@@ -117,8 +109,6 @@ export default function App() {
   const [route, setRoute] = useState<Route>(currentRoute());
   const [serverId, setServerId] = useState<string>(currentServerId());
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(currentSettingsTab());
-  const [serverDetailTab, setServerDetailTab] = useState<"overview" | "nodes">(currentServerDetailTab());
-  const [usersTab, setUsersTab] = useState<UsersTab>(currentUsersTab());
   const [monitorTab, setMonitorTab] = useState<"live" | "traffic">(
     monitorTabFromHash(location.hash.replace("#/", "")) ?? "live",
   );
@@ -151,8 +141,6 @@ export default function App() {
       setRoute(currentRoute());
       setServerId(currentServerId());
       setSettingsTab(currentSettingsTab());
-      setServerDetailTab(currentServerDetailTab());
-      setUsersTab(currentUsersTab());
       setMonitorTab(monitorTabFromHash(location.hash.replace("#/", "")) ?? "live");
       // A 401 anywhere redirects to #/login (see api.ts). Re-evaluate the
       // session so the shell swaps to the login view; this also catches
@@ -196,7 +184,6 @@ export default function App() {
   }
 
   const activeKey = (key: Route): boolean => {
-    if (key === "users") return route === "users";
     if (key === "monitor") return route === "monitor";
     return route === key;
   };
@@ -249,12 +236,12 @@ export default function App() {
           {route === "dashboard" && <DashboardPage />}
           {route === "servers" && <ServersPage />}
           {route === "server-detail" && serverId && (
-            <ServerDetail serverId={serverId} tab={serverDetailTab} />
+            <ServerDetail serverId={serverId} />
           )}
           {route === "egress" && <EgressPage />}
           {route === "monitor" && <MonitorPage servers={servers} tab={monitorTab} />}
           {route === "devices" && <DevicesPage servers={servers} />}
-          {route === "users" && <UsersPage tab={usersTab} />}
+          {route === "subs" && <SubsPage />}
           {route === "settings" && (
             <SettingsPage
               onChanged={refreshAuth}
