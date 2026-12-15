@@ -917,6 +917,8 @@ export type LocalEgressSettings = {
   chainServerId: string | null;
   chainInboundId: string | null;
   fallback: "direct";
+  /** HYPE-112: start the local instance automatically on panel boot. */
+  autoStart: boolean;
 };
 export type LocalEgressUpdateInput = {
   enabled?: boolean;
@@ -925,6 +927,7 @@ export type LocalEgressUpdateInput = {
   auth?: { username?: string; password?: string };
   chainServerId?: string; // "" clears
   chainInboundId?: string; // "" clears
+  autoStart?: boolean; // HYPE-112
 };
 export type LocalEgressApplyReply = {
   ok: boolean;
@@ -948,5 +951,8 @@ export type LocalEgressStatus = {
   /** Non-null when egress is enabled but traffic exits directly (HYPE-99). */
   degraded: string | null;
   chain: { ok: boolean; tag?: string; reason?: string } | null;
+  /** HYPE-112: how the running instance came up + boot-resume outcome. */
+  startedBy: "auto" | "manual";
+  resumeError: string | null;
 };
 export type EgressLifecycleReply = { ok: boolean; error?: string };

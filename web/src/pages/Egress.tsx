@@ -20,6 +20,7 @@ export default function EgressPage() {
   const [password, setPassword] = useState("");
   const [chainServerId, setChainServerId] = useState("");
   const [chainInboundId, setChainInboundId] = useState("");
+  const [autoStart, setAutoStart] = useState(true);
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState(false);
 
@@ -35,6 +36,7 @@ export default function EgressPage() {
       setPassword(""); // never round-trip the password
       setChainServerId(cfgRes.chainServerId ?? "");
       setChainInboundId(cfgRes.chainInboundId ?? "");
+      setAutoStart(cfgRes.autoStart !== false);
       if (statusRes.degraded) {
         setMsg({ kind: "warn", text: `出口已降级为 direct：${statusRes.degraded}。发往混合端口的流量将直接从本机出网。` });
       }
@@ -86,6 +88,7 @@ export default function EgressPage() {
       else body.auth = { username: "", password: "" };
       body.chainServerId = chainServerId;
       body.chainInboundId = chainServerId ? chainInboundId : "";
+      body.autoStart = autoStart;
       const r = await api.egressUpdate(body);
       setMsg(
         r.ok
@@ -156,6 +159,20 @@ export default function EgressPage() {
             <label htmlFor="egress-enabled" className="text-sm text-zinc-300">
               启用本机代理
             </label>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              id="egress-autostart"
+              type="checkbox"
+              className="h-4 w-4"
+              checked={autoStart}
+              disabled={formLocked}
+              onChange={(e) => setAutoStart(e.target.checked)}
+            />
+            <label htmlFor="egress-autostart" className="text-sm text-zinc-300">
+              面板启动时自动拉起本机代理
+            </label>
+            <span className="text-xs text-zinc-600">重启后面板自动恢复出口代理（HYPE-112）</span>
           </div>
           <div className="grid grid-cols-3 gap-2">
             <div>
@@ -247,9 +264,15 @@ export default function EgressPage() {
           {status ? (
             <div className="space-y-1.5 text-sm text-zinc-300">
               <div className="flex justify-between">
-                <span className="text-zinc-500">功能开关</span>
+                <span className="text-zinc-500">本机代理</span>
                 <span className={cfg?.enabled ? "text-emerald-400" : "text-zinc-400"}>
                   {cfg?.enabled ? "已启用" : "未启用"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-zinc-500">面板启动时自动拉起</span>
+                <span className={cfg?.autoStart !== false ? "text-emerald-400" : "text-zinc-400"}>
+                  {cfg?.autoStart !== false ? "已开启" : "已关闭"}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -258,6 +281,17 @@ export default function EgressPage() {
                   {status.running ? `运行中（PID ${status.pid ?? "-"}）` : "未运行"}
                 </span>
               </div>
+              {status.running && (
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">本次启动</span>
+                  <span>
+                    {status.startedBy === "auto" ? "自动（面板启动恢复）" : "手动"}
+                    {status.startedAt
+                      ? ` · ${new Date(status.startedAt).toLocaleString("zh-CN", { hour12: false })}`
+                      : ""}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-zinc-500">混合入站</span>
                 <span>{cfg?.enabled ? `${status.listenHost}:${status.port}` : "-"}</span>
@@ -275,6 +309,11 @@ export default function EgressPage() {
               {status.degraded && (
                 <div className="rounded-lg border border-amber-800/60 bg-amber-950/40 p-2 text-xs text-amber-300">
                   ⚠ 出口降级为 direct：{status.degraded}。发往混合端口的流量正直接从本机出网，不经代理。
+                </div>
+              )}
+              {status.resumeError && (
+                <div className="rounded-lg border border-amber-800/60 bg-amber-950/40 p-2 text-xs text-amber-300">
+                  ⚠ 面板启动时自动拉起失败：{status.resumeError}
                 </div>
               )}
               <div className="flex justify-between">
