@@ -5,8 +5,8 @@ import { sqliteTable, text, integer, real, index } from "drizzle-orm/sqlite-core
 export const servers = sqliteTable("servers", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
-  /** 'local' (panel-managed local sing-box) | 'ssh' (remote, stage 4) */
-  type: text("type").notNull().default("local"),
+  /** 'ssh' (remote). 'local' only survives in legacy/migration data. */
+  type: text("type").notNull().default("ssh"),
   /** Address clients use to reach this server (share links). */
   publicHost: text("public_host").notNull().default("127.0.0.1"),
   host: text("host"),
@@ -41,9 +41,8 @@ export const servers = sqliteTable("servers", {
 /** Inbound proxies ("nodes") rendered into sing-box inbounds. */
 export const inbounds = sqliteTable("inbounds", {
   id: text("id").primaryKey(),
-  serverId: text("server_id")
-    .notNull()
-    .references(() => servers.id, { onDelete: "cascade" }),
+  /** HYPE-106: no FK — server_id 'local' holds the panel instance's nodes. */
+  serverId: text("server_id").notNull(),
   tag: text("tag").notNull(),
   /** 'vless' (VLESS+Reality+Vision) | 'hysteria2' */
   type: text("type").notNull(),
@@ -117,9 +116,8 @@ export const configRevisions = sqliteTable(
   "config_revisions",
   {
     id: text("id").primaryKey(),
-    serverId: text("server_id")
-      .notNull()
-      .references(() => servers.id, { onDelete: "cascade" }),
+    /** HYPE-106: no FK — 'local' revisions belong to the panel instance. */
+    serverId: text("server_id").notNull(),
     /** Monotonic per-server version number (starts at 1). */
     rev: integer("rev").notNull(),
     /** Rendered sing-box JSON at apply time, AES-GCM encrypted at rest. */
@@ -199,9 +197,8 @@ export const devices = sqliteTable(
   "devices",
   {
     id: text("id").primaryKey(),
-    serverId: text("server_id")
-      .notNull()
-      .references(() => servers.id, { onDelete: "cascade" }),
+    /** HYPE-106: no FK — 'local' entries belong to the panel instance. */
+    serverId: text("server_id").notNull(),
     /** Client source IP as reported by sing-box (IPv4/IPv6, normalized). */
     ip: text("ip").notNull(),
     /** Operator-editable label (e.g. "My iPhone"). */
@@ -233,9 +230,8 @@ export const trafficSamples = sqliteTable(
   "traffic_samples",
   {
     id: text("id").primaryKey(),
-    serverId: text("server_id")
-      .notNull()
-      .references(() => servers.id, { onDelete: "cascade" }),
+    /** HYPE-106: no FK — 'local' traffic samples belong to the panel instance. */
+    serverId: text("server_id").notNull(),
     /** Proxy user id (users table), or "__total__" for unattributed traffic. */
     userId: text("user_id").notNull(),
     /** Bucket start, ISO datetime truncated to the hour (UTC). */
@@ -265,9 +261,8 @@ export const serverLogs = sqliteTable(
   {
     /** Monotonic insertion id — also the cursor for pagination. */
     id: integer("id").primaryKey({ autoIncrement: true }),
-    serverId: text("server_id")
-      .notNull()
-      .references(() => servers.id, { onDelete: "cascade" }),
+    /** HYPE-106: no FK — 'local' logs belong to the panel instance. */
+    serverId: text("server_id").notNull(),
     ts: text("ts").notNull(),
     /** UTC day ("YYYY-MM-DD") for cheap retention pruning. */
     day: text("day").notNull(),
@@ -390,9 +385,8 @@ export const serverMetrics = sqliteTable(
   "server_metrics",
   {
     id: text("id").primaryKey(),
-    serverId: text("server_id")
-      .notNull()
-      .references(() => servers.id, { onDelete: "cascade" }),
+    /** HYPE-106: no FK — 'local' metrics belong to the panel instance. */
+    serverId: text("server_id").notNull(),
     sampledAt: text("sampled_at").notNull(),
     cpuCount: integer("cpu_count"),
     cpuPercent: real("cpu_percent"),

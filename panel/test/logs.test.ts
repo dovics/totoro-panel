@@ -86,10 +86,12 @@ describe("log store: append / query / cursor / prune", () => {
   const SERVER = "logtest-1";
 
   beforeAll(() => {
-    // appendLog needs the servers row for the FK
+    // server_logs no longer has a FK to servers (HYPE-106 removes the
+    // dependency for the local instance); just make sure the server row
+    // exists for unrelated assertions
     getDb()
       .insert(servers)
-      .values({ id: SERVER, name: "log test", type: "local", publicHost: "127.0.0.1" })
+      .values({ id: SERVER, name: "log test", type: "ssh", host: "203.0.113.9", publicHost: "127.0.0.1" })
       .onConflictDoNothing()
       .run();
   });
@@ -231,13 +233,9 @@ describe("logs HTTP API", () => {
 
   beforeAll(async () => {
     await api("POST", "/api/auth/login", { username: "admin", password: "admin123" });
-    const res = await api("POST", "/api/servers-config", {
-      name: "log api server",
-      type: "local",
-      publicHost: "127.0.0.1",
-    });
-    const server = (await res.json()) as { id: string };
-    SERVER_ID = server.id;
+    // HYPE-106: the set-log-level route now applies through the local
+    // supervisor pipeline for the panel instance id — fast, no SSH hop.
+    SERVER_ID = "local";
   });
 
   test("unauthenticated log queries are rejected", async () => {

@@ -19,6 +19,7 @@ import { getDb } from "../db";
 import { servers, inbounds, userInbound } from "../db/schema";
 import { applyLocal, type ApplyResult } from "../singbox/apply";
 import { remoteDeploy, type DeployResult } from "../singbox/remote-deploy";
+import { isLocalInstanceId } from "./local-instance";
 import { recordAudit, type AuditActor } from "./audit";
 
 export type ResyncSummary = {
@@ -118,7 +119,14 @@ export async function reapplyServersForCredentials(
         authMode: srv.authMode,
         secretEnc: srv.secretEnc,
       });
+    } else if (isLocalInstanceId(serverId)) {
+      result = await applyLocal(serverId, {
+        kind: "apply",
+        summary: `凭证变更联动重下发：${opts.reason}`,
+        actor: opts.actor,
+      });
     } else {
+      // legacy type='local' row (pre-HYPE-106): same local pipeline
       result = await applyLocal(serverId, {
         kind: "apply",
         summary: `凭证变更联动重下发：${opts.reason}`,

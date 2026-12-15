@@ -1,4 +1,5 @@
 import { renderConfig, type RenderResult } from "./render";
+import { LOCAL_SERVER_ID, isLocalInstanceId } from "../lib/local-instance";
 import { getDb } from "../db";
 import { servers, inbounds, users, userInbound } from "../db/schema";
 import { eq } from "drizzle-orm";
@@ -86,6 +87,12 @@ export function renderForServer(
   serverId: string,
   opts: { v2rayApiPort?: number | null } = {},
 ): RenderResult {
+  if (isLocalInstanceId(serverId)) {
+    // HYPE-106: the local instance renders via singbox/apply.ts, which
+    // merges its own inbounds/users/egress; a servers row would describe
+    // a remote host and must never leak into the local render.
+    throw new Error("本机实例不走 renderForServer（使用 applyLocal）");
+  }
   const db = getDb();
   const [server] = db.select().from(servers).where(eq(servers.id, serverId)).all();
   if (!server) throw new Error(`服务器 ${serverId} 不存在`);

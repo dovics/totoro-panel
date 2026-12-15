@@ -19,6 +19,7 @@
 import { getDb } from "../db";
 import { servers, inbounds, userInbound, configState } from "../db/schema";
 import { eq } from "drizzle-orm";
+import { LOCAL_SERVER_ID } from "./local-instance";
 
 export type ServerDrift = {
   serverId: string;
@@ -58,6 +59,7 @@ export function detectDrift(): ServerDrift[] {
 
   const out: ServerDrift[] = [];
   for (const srv of serverRows) {
+    if (srv.type === "local") continue; // legacy pre-HYPE-106 row
     const change = newestChangeByServer.get(srv.id);
     if (!change) {
       out.push({ serverId: srv.id, serverName: srv.name, serverType: srv.type, drifted: false, affectedTags: [] });
@@ -75,6 +77,26 @@ export function detectDrift(): ServerDrift[] {
       lastAppliedAt: appliedAt,
       affectedTags: [...change.tags],
     });
+  }
+  // HYPE-106: the panel-local instance has no servers row, but its
+  // inbounds (server_id='local') participate in drift exactly like any
+  // remote's — append a virtual entry keyed by the fixed instance id.
+  {
+    const change = newestChangeByServer.get(LOCAL_SERVER_ID);
+    if (change) {
+      const [state] = db.select().from(configState).where(eq(configState.serverId, LOCAL_SERVER_ID)).all();
+      const appliedAt = state?.status === "ok" ? state.appliedAt : null;
+      const drifted = !appliedAt || appliedAt < change.at;
+      out.push({
+        serverId: LOCAL_SERVER_ID,
+        serverName: "本地 sing-box",
+        serverType: "local",
+        drifted,
+        ...(drifted ? { lastCredentialChange: change.at } : {}),
+        lastAppliedAt: appliedAt,
+        affectedTags: [...change.tags],
+      });
+    }
   }
   return out;
 }

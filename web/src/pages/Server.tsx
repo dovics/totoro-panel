@@ -44,8 +44,10 @@ export default function ServerPage() {
     refresh();
   }, [refresh]);
 
-  const local = servers.find((s) => s.type === "local");
-  const remote = servers.filter((s) => s.type === "ssh");
+  // HYPE-106: the local instance is a fixed runtime id — it never appears
+  // in the servers API response anymore.
+  const local = servers.find((s) => s.id === "local");
+  const remote = servers;
 
   // ... existing local controls below; remote servers render dedicated pages
 

@@ -1,5 +1,5 @@
 import { getDb } from "../src/db";
-import { panelUsers, sessions, settings, servers, auditLogs, inbounds, users, userInbound, configState, configRevisions, serverLogs, subTokens, subAccessLogs, subProfiles } from "../src/db/schema";
+import { panelUsers, sessions, settings, servers, auditLogs, inbounds, users, userInbound, configState, configRevisions, serverLogs, subTokens, subAccessLogs, subProfiles, devices, trafficSamples, serverMetrics } from "../src/db/schema";
 
 /**
  * Wipe all rows and re-run bootstrap. Test files share one SQLite database
@@ -19,6 +19,11 @@ export function resetDb() {
   db.delete(subAccessLogs).run();
   db.delete(subTokens).run();
   db.delete(subProfiles).run();
+  // HYPE-106: devices has no FK to servers; clear it (and the other
+  // no-longer-cascading child tables) explicitly per reset.
+  db.delete(devices).run();
+  db.delete(trafficSamples).run();
+  db.delete(serverMetrics).run();
   // recreate the built-in default profile — ensureDefaultSubProfile only
   // runs once per process at first getDb(), but tests wipe everything
   getDb().insert(subProfiles).values({

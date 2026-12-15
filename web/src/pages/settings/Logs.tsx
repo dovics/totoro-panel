@@ -45,7 +45,10 @@ type LogFrame = { type: "log"; serverId: string; entry: LogEntry };
 
 export default function LogsSection({ servers }: { servers: { id: string; name: string; type: string }[] }) {
   const [serverId, setServerId] = useState<string>("");
-  const activeId = serverId || servers[0]?.id || "";
+  // HYPE-106: the local panel instance (id 'local') is prepended so its
+  // logs stay selectable; the servers API only returns SSH rows now.
+  const withLocal = [{ id: "local", name: "本地 sing-box", type: "local" }, ...servers];
+  const activeId = serverId || withLocal[0].id;
 
   // tail state
   const [tail, setTail] = useState<StoredLog[]>([]);
@@ -214,7 +217,7 @@ export default function LogsSection({ servers }: { servers: { id: string; name: 
         </div>
         <div className="flex items-center gap-2">
           <select className="input w-52" value={activeId} onChange={(e) => setServerId(e.target.value)}>
-            {servers.map((s) => (
+            {withLocal.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
               </option>

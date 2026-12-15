@@ -11,6 +11,24 @@ import { snapshotRevision, type RevisionKind } from "./revisions";
 import type { AuditActor } from "../lib/audit";
 import { getLocalEgress } from "../lib/egress";
 import { resolveEgressChain } from "./egress";
+import { isLocalInstanceId, LOCAL_SERVER_ID } from "../lib/local-instance";
+import { getLogLevel, setLogLevel } from "../lib/logstore";
+import type { Server } from "../db/schema";
+
+/**
+ * Log level for the local instance (HYPE-106): without a servers row the
+ * level lives in the settings table (see lib/logstore.ts); servers rows
+ * (SSH) keep their column. Kept here so singbox callers need no logstore
+ * import; the apply pipeline's placeholder server reads it.
+ */
+export function localLogLevel(): string {
+  return getLogLevel(LOCAL_SERVER_ID);
+}
+
+/** Persist the local instance's log level (settings-backed, see localLogLevel). */
+export function setLocalLogLevel(level: string): void {
+  setLogLevel(LOCAL_SERVER_ID, level);
+}
 
 /**
  * Apply pipeline: render -> sing-box check -> atomic write -> restart.
@@ -48,7 +66,33 @@ export function renderForServer(
   opts: { v2rayApiPort?: number | null } = {},
 ): RenderResult {
   const db = getDb();
-  const [server] = db.select().from(servers).where(eq(servers.id, serverId)).all();
+  // HYPE-106: the local instance has no servers row. A placeholder Server
+  // shape (only logLevel/publicHost reach the renderer) keeps the render
+  // pipeline identical to before the decoupling.
+  const isLocal = isLocalInstanceId(serverId);
+  const [server] = isLocal
+    ? [{
+        id: serverId,
+        name: "本地 sing-box",
+        // the renderer only reads logLevel/publicHost; type is irrelevant
+        // for the local shape but must satisfy the Server union
+        type: "local" as const,
+        publicHost: "127.0.0.1",
+        host: null,
+        port: null,
+        username: null,
+        authMode: "ssh-config",
+        secretEnc: null,
+        secretFingerprint: null,
+        notes: null,
+        createdAt: "",
+        updatedAt: "",
+        lastTestAt: null,
+        lastTestOk: null,
+        lastTestMessage: null,
+        logLevel: localLogLevel(),
+      } as Server]
+    : db.select().from(servers).where(eq(servers.id, serverId)).all();
   if (!server) throw new Error(`server ${serverId} not found`);
   const inbs = db.select().from(inbounds).where(eq(inbounds.serverId, serverId)).all();
   const usrs = db.select().from(users).all();
@@ -72,7 +116,7 @@ export function renderForServer(
   // the mixed inbound + chain outbound; remote renders are unaffected.
   let egress;
   let egressChainOutbound: Record<string, unknown> | null = null;
-  if (serverId === "local") {
+  if (isLocalInstanceId(serverId)) {
     egress = getLocalEgress();
     if (egress.enabled) {
       const chain = resolveEgressChain(egress);
@@ -87,6 +131,16 @@ export function renderForServer(
     v2rayApiPort: port,
     ...(egress ? { egress, egressChainOutbound } : {}),
   });
+}
+
+/**
+ * Render the local instance config explicitly (HYPE-106). Same as
+ * renderForServer(LOCAL_SERVER_ID) but named for intent: the local
+ * namespace draws its inbounds/users from the DB and its identity from
+ * LOCAL_SERVER_ID, never from a servers row.
+ */
+export function renderLocalSnapshot(): RenderResult {
+  return renderForServer(LOCAL_SERVER_ID);
 }
 
 /** Run `sing-box check -c <file>` against a candidate config on disk. */

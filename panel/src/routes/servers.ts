@@ -3,10 +3,11 @@ import { z } from "zod";
 import { zValidator } from "@hono/zod-validator";
 import { eq } from "drizzle-orm";
 import { getDb } from "../db";
-import { servers, inbounds } from "../db/schema";
+import { servers, inbounds, devices } from "../db/schema";
 import { newId } from "../lib/auth";
 import { actorFrom, recordAudit } from "../lib/audit";
 import { sshTest } from "../lib/ssh";
+import { isLocalInstanceId } from "../lib/local-instance";
 import {
   validateSecret,
   sealSecret,
@@ -27,9 +28,9 @@ import {
 } from "../lib/progress";
 
 /**
- * Server registry (stage 1). `type='local'` is the panel-managed local
- * sing-box used by M2a-2; `type='ssh'` servers are registered and can be
- * reach-tested, remote deploy comes in stage 4.
+ * Server registry (stage 1). All rows are remote SSH servers; the
+ * panel-local sing-box is a runtime instance (lib/local-instance.ts) and
+ * has no row here since HYPE-106.
  *
  * Credentials (HYPE-93): `authMode` selects 'ssh-config' (legacy local
  * OpenSSH setup), 'password' or 'private-key'. Secrets are accepted in the
@@ -53,7 +54,9 @@ function secretShape() {
 
 const serverCreate = z.object({
   name: z.string().min(1).max(100),
-  type: z.enum(["local", "ssh"]).default("local"),
+  // HYPE-106: servers rows are SSH remotes only; 'local' is rejected for
+  // compatibility with older clients that still send it.
+  type: z.enum(["ssh"]).default("ssh"),
   publicHost: z.string().min(1).default("127.0.0.1"),
   host: z.string().max(255).optional().nullable(),
   port: z.number().int().min(1).max(65535).optional().nullable(),
@@ -255,7 +258,12 @@ export function serverRoutes() {
     const [row] = db.select().from(servers).where(eq(servers.id, id)).all();
     if (!row) return c.json({ error: "服务器不存在" }, 404);
     if (row.type === "local") {
+      // legacy row (pre-HYPE-106 DB not yet migrated); keep refusing so a
+      // stale row cannot be deleted while it still anchors local history
       return c.json({ error: "本地服务器条目不可删除" }, 400);
+    }
+    if (isLocalInstanceId(id)) {
+      return c.json({ error: "本机实例不是服务器条目，无法删除" }, 400);
     }
     const inboundsCount = db
       .select({ id: inbounds.id })
@@ -266,6 +274,10 @@ export function serverRoutes() {
       return c.json({ error: "该服务器下仍有入站（节点），先删除它们" }, 409);
     }
     db.delete(servers).where(eq(servers.id, id)).run();
+    // inbounds/devices no longer cascade via FK (HYPE-106): clean up any
+    // orphaned rows the server owned (guards against legacy data too).
+    db.delete(inbounds).where(eq(inbounds.serverId, id)).run();
+    db.delete(devices).where(eq(devices.serverId, id)).run();
     // stage 7: drop log artifacts with the server (files + SQL rows)
     try {
       const { purgeLogs } = await import("../lib/logstore");
@@ -291,6 +303,10 @@ export function serverRoutes() {
   routes.post("/:id/ssh-test", async (c) => {
     const db = getDb();
     const id = c.req.param("id");
+    if (isLocalInstanceId(id)) {
+      // the panel instance has no SSH remote to test (HYPE-106)
+      return c.json({ error: "本机实例不支持连接测试" }, 400);
+    }
     const [row] = db.select().from(servers).where(eq(servers.id, id)).all();
     if (!row) return c.json({ error: "服务器不存在" }, 404);
     if (row.type !== "ssh") {
@@ -363,10 +379,13 @@ export function serverRoutes() {
   routes.post("/:id/bootstrap", zValidator("json", bootstrapBody), async (c) => {
     const db = getDb();
     const id = c.req.param("id");
-    const [row] = db.select().from(servers).where(eq(servers.id, id)).all();
-    if (!row) return c.json({ error: "服务器不存在" }, 404);
-    if (row.type === "ssh" && !row.host) {
-      return c.json({ error: "服务器未配置 SSH 主机" }, 400);
+    // HYPE-106: bootstrapping "local" manages the panel instance's namespace.
+    if (!isLocalInstanceId(id)) {
+      const [row] = db.select().from(servers).where(eq(servers.id, id)).all();
+      if (!row) return c.json({ error: "服务器不存在" }, 404);
+      if (row.type === "ssh" && !row.host) {
+        return c.json({ error: "服务器未配置 SSH 主机" }, 400);
+      }
     }
     const body = c.req.valid("json");
     const actor = actorFrom(c);

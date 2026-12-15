@@ -7,6 +7,7 @@ import { servers, inbounds } from "../db/schema";
 import { newId } from "../lib/auth";
 import { actorFrom, recordAudit } from "../lib/audit";
 import { realityKeypair, randHex } from "../singbox/generate";
+import { isLocalInstanceId } from "../lib/local-instance";
 
 const inboundType = z.enum(["vless", "hysteria2"]);
 
@@ -98,8 +99,11 @@ export function inboundRoutes() {
   routes.post("/", zValidator("json", inboundCreate), async (c) => {
     const body = c.req.valid("json");
     const db = getDb();
-    const [server] = db.select().from(servers).where(eq(servers.id, body.serverId)).all();
-    if (!server) return c.json({ error: "服务器不存在" }, 400);
+    // HYPE-106: 'local' inbounds belong to the panel instance (no row).
+    if (!isLocalInstanceId(body.serverId)) {
+      const [server] = db.select().from(servers).where(eq(servers.id, body.serverId)).all();
+      if (!server) return c.json({ error: "服务器不存在" }, 400);
+    }
 
     // port/tag uniqueness within server
     const all = db.select().from(inbounds).where(eq(inbounds.serverId, body.serverId)).all();

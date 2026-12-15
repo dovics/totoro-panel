@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "../db";
 import { servers, inbounds, userInbound, users } from "../db/schema";
 import { decrypt } from "../lib/crypto";
+import { LOCAL_SERVER_ID, isLocalInstanceId } from "../lib/local-instance";
 import { chainOutbound } from "./render";
 import type { LocalEgressConfig } from "../lib/egress";
 
@@ -30,6 +31,11 @@ export const EGRESS_MIXED_TAG = "egress-mixed";
 export function resolveEgressChain(egress: LocalEgressConfig): EgressChainResolution {
   if (!egress.chainServerId || !egress.chainInboundId) {
     return { ok: false, reason: "未选择链路目标（服务器/节点）" };
+  }
+  // HYPE-106: the local instance is not a servers row, so chaining to the
+  // local instance itself is a configuration error, not a resolvable target.
+  if (isLocalInstanceId(egress.chainServerId)) {
+    return { ok: false, reason: "链路目标不能是本机实例" };
   }
   const db = getDb();
   const [server] = db.select().from(servers).where(eq(servers.id, egress.chainServerId)).all();
@@ -132,5 +138,5 @@ export async function egressPortConflict(
   return null;
 }
 
-/** The local supervisor server id is fixed by bootstrap(). */
-export const LOCAL_SERVER_ID = "local";
+/** The local instance id (HYPE-106): a fixed runtime key, no servers row. */
+export { LOCAL_SERVER_ID, isLocalInstanceId };

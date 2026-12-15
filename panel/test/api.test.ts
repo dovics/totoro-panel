@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { app, bootstrap } from "../src/index";
 import { getDb } from "../src/db";
-import { inbounds, users } from "../src/db/schema";
+import { inbounds, users, servers as serversTable } from "../src/db/schema";
 import { resetDb } from "./helpers";
 
 process.env.TOTORO_MASTER_KEY = "test-api-key";
@@ -41,6 +41,17 @@ describe("auth guard", () => {
     const res = await api("POST", "/api/auth/login", { username: "admin", password: "admin123" });
     expect(res.status).toBe(200);
     expect(cookie).toContain("totoro_session=");
+    // HYPE-106: bootstrap no longer seeds a local servers row; the registry
+    // only lists rows a test/operator created. Seed one to prove access.
+    getDb().insert(serversTable).values({
+      id: "srv-auth",
+      name: "SSH 服务器",
+      type: "ssh",
+      host: "203.0.113.10",
+      publicHost: "203.0.113.10",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }).run();
     const res2 = await api("GET", "/api/servers-config");
     expect(res2.status).toBe(200);
     const servers = await res2.json();

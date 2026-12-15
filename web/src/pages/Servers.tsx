@@ -367,10 +367,9 @@ function BootstrapWizard({
 }
 
 export default function ServersPage() {
-  const { servers: allServers, error, loading, refresh } = useServers();
-  // HYPE-100: the panel-managed local sing-box is not a remote server to
-  // onboard/edit — it lives behind the 本机代理 page, so hide it here.
-  const servers = allServers.filter((s) => s.type !== "local");
+  const { servers, error, loading, refresh } = useServers();
+  // HYPE-106: the servers API only returns SSH rows — the local proxy is a
+  // runtime instance behind the 本机代理 page, never a list entry.
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<ServerRow | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
@@ -519,11 +518,7 @@ export default function ServersPage() {
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{s.name}</span>
-                    {/* HYPE-100: local instances are filtered out above; the
-                        badge stays correct for any legacy local rows. */}
-                    <span className={s.type === "local" ? "badge-amber" : "badge-green"}>
-                      {s.type === "local" ? "本地实例" : "SSH 远程"}
-                    </span>
+                    <span className="badge-green">SSH 远程</span>
                     <TestBadge server={s} />
                   </div>
                   <p className="mt-1 font-mono text-xs text-zinc-500">
@@ -578,11 +573,9 @@ export default function ServersPage() {
                   <button className="btn-ghost" onClick={() => openEdit(s)}>
                     编辑
                   </button>
-                  {s.type !== "local" && (
-                    <button className="btn-danger" onClick={() => doDelete(s)}>
-                      删除
-                    </button>
-                  )}
+                  <button className="btn-danger" onClick={() => doDelete(s)}>
+                    删除
+                  </button>
                 </div>
               </div>
             </div>

@@ -37,6 +37,7 @@ import {
   setIngestHook,
 } from "../lib/live";
 import { fetchConnections, closeConnection } from "../lib/clash-client";
+import { isLocalInstanceId } from "../lib/local-instance";
 import { addClient, removeClient, clientCount, fanoutSnapshot } from "../lib/ws-hub";
 
 /**
@@ -60,6 +61,9 @@ type SshServer = {
 
 function loadSshServer(id: string): { server: SshServer } | { error: string; status: number } {
   const db = getDb();
+  // the panel-local instance is not SSH-monitorable (it has no SSH remote;
+  // its live data flows through the loopback poller, HYPE-106)
+  if (isLocalInstanceId(id)) return { error: "仅 SSH 类型服务器支持实时监控", status: 400 };
   const [row] = db.select().from(servers).where(eq(servers.id, id)).all();
   if (!row) return { error: "服务器不存在", status: 404 };
   if (row.type !== "ssh") return { error: "仅 SSH 类型服务器支持实时监控", status: 400 };
@@ -161,6 +165,8 @@ export function connectionRoutes() {
   // ---- live connections ---------------------------------------------------------
 
   // GET /servers/:id/live-connections — latest snapshot + tunnel/poll status
+  // (works for the local instance id too — the snapshot/poller layer is
+  // keyed by id and does not need a servers row, HYPE-106)
   routes.get("/servers/:id/live-connections", (c) => {
     const id = c.req.param("id");
     return c.json({
@@ -174,6 +180,7 @@ export function connectionRoutes() {
   // ---- devices --------------------------------------------------------------------
 
   // GET /devices?serverId=…&q=… — registry joined with live state
+  // (serverId=local is the panel instance's device ledger, HYPE-106)
   routes.get("/devices", (c) => {
     const db = getDb();
     const serverId = c.req.query("serverId");
@@ -297,7 +304,9 @@ export function connectionRoutes() {
   // GET /dashboard-live — per-server rates / devices / connections for the
   // homepage. SSH servers only: the panel-managed local sing-box has its own
   // dedicated 本机代理 status card fed by /api/local-live (HYPE-104), so it
-  // must not surface here as a second server row (HYPE-107).
+  // must not surface here as a second server row (HYPE-107). HYPE-106:
+  // the servers table only contains SSH rows, so the filter is now the
+  // table's own definition (kept defensively for pre-migration DBs).
   routes.get("/dashboard-live", async (c) => {
     const db = getDb();
     const rows = db.select().from(servers).all();

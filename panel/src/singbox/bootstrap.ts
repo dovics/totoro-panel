@@ -6,6 +6,7 @@ import { encrypt } from "../lib/crypto";
 import { realityKeypair, randHex, randomUUID, randomPassword } from "../singbox/generate";
 import { renderForServer, remoteDeploy, remoteInstall, type ExecOutput, type RemoteServerRow } from "../singbox/remote-deploy";
 import { snapshotRevision } from "../singbox/revisions";
+import { isLocalInstanceId } from "../lib/local-instance";
 
 /**
  * Server bootstrap wizard (HYPE-94): one orchestration endpoint that turns a
@@ -83,8 +84,10 @@ export type BootstrapState = {
 /** Inspect the server's current bootstrap state for the UI. */
 export function bootstrapState(serverId: string): BootstrapState {
   const db = getDb();
-  const [server] = db.select().from(servers).where(eq(servers.id, serverId)).all();
-  if (!server) throw new Error("服务器不存在");
+  if (!isLocalInstanceId(serverId)) {
+    const [server] = db.select().from(servers).where(eq(servers.id, serverId)).all();
+    if (!server) throw new Error("服务器不存在");
+  }
   const inbs = db.select().from(inbounds).where(eq(inbounds.serverId, serverId)).all();
   const links = db
     .select({ inboundId: userInbound.inboundId })
@@ -219,7 +222,11 @@ export async function bootstrapServer(
   onStep?: (step: BootstrapStep) => void,
 ): Promise<BootstrapResult> {
   const db = getDb();
-  const [server] = db.select().from(servers).where(eq(servers.id, serverId)).all();
+  // HYPE-106: bootstrapping "local" manages the panel instance's namespace
+  // (inbounds live under server_id='local'); no servers row is needed.
+  const [server] = isLocalInstanceId(serverId)
+    ? [{ id: serverId, name: "本地 sing-box", type: "ssh" } as typeof servers.$inferSelect]
+    : db.select().from(servers).where(eq(servers.id, serverId)).all();
   if (!server) throw new Error("服务器不存在");
 
   const protocols: Protocol[] =
@@ -313,7 +320,9 @@ export async function bootstrapServer(
     };
   }
 
-  if (server.type === "local") {
+  // HYPE-106: a "local" bootstrap targets the panel instance's namespace
+  // (apply through the local supervisor); real servers deploy over SSH.
+  if (isLocalInstanceId(serverId) || server.type === "local") {
     try {
       const r = await applyLocalStep(serverId);
       push(r);

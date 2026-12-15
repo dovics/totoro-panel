@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { DDL } from "./ddl";
 import { DEFAULT_ROUTE_RULES } from "../sub/profile";
+import { dropLegacyLocalServerRow } from "../lib/local-migration";
 
 export type PanelDatabase = ReturnType<typeof drizzle>;
 
@@ -88,8 +89,11 @@ export function getDb(): PanelDatabase {
   sqlite.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   sqlite.exec(DDL);
   applyColumnMigrations(sqlite);
+  // HYPE-106: the local sing-box instance is no longer a servers row.
+  // Runs before drizzle init, straight on the raw handle; fresh databases
+  // simply find nothing to migrate.
+  dropLegacyLocalServerRow(sqlite);
   db = drizzle(sqlite, { casing: "snake_case" });
-  // after drizzle init so helpers can use getDb() if they ever need to
   ensureDefaultSubProfile(sqlite);
   sqliteRef = sqlite;
   return db;
