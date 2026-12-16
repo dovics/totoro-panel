@@ -1,7 +1,90 @@
 @import "tailwindcss";
 
-:root {
+/*
+ * HYPE-113 M1-1 — semantic design tokens.
+ *
+ * The ~20 pages keep their zinc/indigo/emerald… utility classes untouched;
+ * instead every semantic color family is REMAPPED at the variable layer
+ * (Tailwind v4 compiles `bg-zinc-900` to `var(--color-zinc-900)`), with a
+ * `.light` root override supplying the bright palette. M1-3 spike confirmed:
+ * opacity modifiers (`bg-zinc-900/60`) degrade to `color-mix()` on the
+ * remapped variable, which all current browsers handle.
+ *
+ * Pages use the raw zinc classes; `.light` reinterprets them:
+ *   zinc-950 → page background      zinc-900/800 → surfaces
+ *   zinc-700 → borders              zinc-100/200/300 → primary text
+ *   zinc-400 → secondary text       zinc-500 → muted text
+ *   zinc-600 → disabled/hint text
+ * Accent + status colors keep their hue in light mode but shift one or two
+ * steps down the ramp so text contrast survives on white surfaces.
+ */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root,
+.dark {
   color-scheme: dark;
+
+  /* pages hardcode `bg-zinc-*`/`text-zinc-*`; flip the palette wholesale */
+  --color-zinc-50: oklch(0.985 0 0);
+  --color-zinc-100: oklch(0.967 0.001 286.375);
+  --color-zinc-200: oklch(0.92 0.004 286.32);
+  --color-zinc-300: oklch(0.871 0.006 286.286);
+  --color-zinc-400: oklch(0.705 0.015 286.067);
+  --color-zinc-500: oklch(0.552 0.016 285.938);
+  --color-zinc-600: oklch(0.442 0.017 285.786);
+  --color-zinc-700: oklch(0.37 0.013 285.805);
+  --color-zinc-800: oklch(0.274 0.006 286.033);
+  --color-zinc-900: oklch(0.21 0.006 285.885);
+  --color-zinc-950: oklch(0.141 0.005 285.823);
+}
+
+/*
+ * Light theme: root override, toggled by ThemeProvider (<html class="light">).
+ * index.html presets the class pre-paint, so there is no first-frame flash.
+ *
+ * zinc remap (light-mode roles):
+ *   950/900/800 → page + card backgrounds   700 → borders
+ *   100..300 → headings / primary text      400 → secondary text
+ *   500 → muted meta text                   600 → hints / disabled
+ * The 800→#ebebf0 bump keeps `hover:bg-zinc-800/60` visible on white cards.
+ */
+.light {
+  color-scheme: light;
+
+  --color-zinc-50: oklch(0.985 0 0);
+  --color-zinc-100: oklch(0.457 0.013 285.8); /* nav idle → dark slate ink */
+  --color-zinc-200: oklch(0.37 0.013 285.8); /* dark ink on light surfaces */
+  --color-zinc-300: oklch(0.37 0.013 285.8); /* dark ink on light surfaces */
+  --color-zinc-400: oklch(0.552 0.016 285.9);
+  --color-zinc-500: oklch(0.552 0.016 285.9);
+  --color-zinc-600: oklch(0.65 0.014 285.9);
+  --color-zinc-700: oklch(0.905 0.008 286.1); /* hairline borders */
+  --color-zinc-800: oklch(0.941 0.006 286.1); /* hover washes / wells */
+  --color-zinc-900: oklch(0.97 0.003 286.1); /* raised surface on page */
+  --color-zinc-950: oklch(1 0 0); /* page background: white */
+}
+
+/* status + accent colors readable on light surfaces (M1-3 contrast pass) */
+.light {
+  /* text on white: -400 tones are too faint, use the -500/-600 ramp */
+  --color-red-400: oklch(0.558 0.202 27.4); /* red-600 */
+  --color-red-300: oklch(0.505 0.213 27.5); /* red-700 */
+  --color-emerald-400: oklch(0.596 0.145 163.2); /* emerald-600 */
+  --color-emerald-300: oklch(0.596 0.145 163.2);
+  --color-amber-400: oklch(0.666 0.179 58.3); /* amber-600 */
+  --color-amber-300: oklch(0.555 0.163 48.9); /* amber-700 */
+  --color-sky-400: oklch(0.588 0.158 241.9); /* sky-600 */
+  --color-sky-300: oklch(0.588 0.158 241.9);
+  --color-indigo-400: oklch(0.511 0.262 276.9); /* indigo-600 */
+  --color-indigo-300: oklch(0.511 0.262 276.9);
+  --color-indigo-200: oklch(0.585 0.233 277.1); /* indigo-500 */
+
+  /* tinted pills: solid dark -950 backgrounds → light -50/-100 washes */
+  --color-red-950: oklch(0.971 0.013 17.38); /* red-50 */
+  --color-amber-950: oklch(0.987 0.022 95.27); /* amber-50 */
+  --color-emerald-950: oklch(0.979 0.021 166.113); /* emerald-50 */
+  --color-sky-950: oklch(0.977 0.013 236.62); /* sky-50 */
+  --color-indigo-950: oklch(0.962 0.018 272.314); /* indigo-50 */
 }
 
 body {

@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type DbBackupStatus } from "../api";
+import { useTheme, THEME_LABELS, THEME_OPTIONS } from "../theme";
+import { ThemeIcon } from "../components/ThemeIcon";
 import RevisionsSection from "./settings/Revisions";
 import AuditSection from "./settings/Audit";
 import BackupSection from "./settings/Backup";
@@ -177,6 +179,9 @@ export default function SettingsPage({
             onDownload={downloadBackup}
             onDelete={deleteBackup}
           />
+
+          {/* HYPE-113: 外观 — 亮 / 暗 / 跟随系统，与登录页切换器共享同一存储 */}
+          <AppearanceCard />
         </div>
       )}
 
@@ -197,6 +202,42 @@ export default function SettingsPage({
         />
       )}
       {tab === "logs" && <LogsSection servers={servers} />}
+    </div>
+  );
+}
+
+/** HYPE-113: theme preference card (亮 / 暗 / 跟随系统) inside 账号安全. */
+function AppearanceCard() {
+  const { choice, resolved, setChoice } = useTheme();
+
+  return (
+    <div className="card space-y-3">
+      <h2 className="text-sm font-medium text-zinc-300">外观</h2>
+      <p className="text-xs text-zinc-500">
+        界面主题。跟随系统时自动响应操作系统的亮暗设置；偏好保存在本浏览器，不随账号同步。
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {THEME_OPTIONS.map((o) => (
+          <button
+            key={o.key}
+            type="button"
+            onClick={() => setChoice(o.key)}
+            aria-pressed={choice === o.key}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
+              choice === o.key
+                ? "border-indigo-500 bg-indigo-600/20 text-indigo-300"
+                : "border-zinc-700 text-zinc-300 hover:bg-zinc-800"
+            }`}
+          >
+            <ThemeIcon theme={o.key} />
+            <span>{o.label}</span>
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-zinc-600">
+        当前生效：{THEME_LABELS[choice]}
+        {choice === "system" ? `（${resolved === "light" ? "亮色" : "暗色"}）` : ""}
+      </p>
     </div>
   );
 }

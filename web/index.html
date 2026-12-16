@@ -4,6 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Totoro Panel</title>
+    <script>
+      // HYPE-113: preset the theme class before first paint (no flash).
+      // Keep in sync with web/src/theme.ts — same storage key, same fallback.
+      (function () {
+        try {
+          var t = localStorage.getItem("totoro.theme");
+          if (t === "light" || t === "dark") {
+            document.documentElement.classList.add(t);
+          } else if (window.matchMedia("(prefers-color-scheme: light)").matches) {
+            document.documentElement.classList.add("light");
+          } else {
+            document.documentElement.classList.add("dark");
+          }
+        } catch (e) {
+          /* storage unavailable — dark comes from the CSS default */
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

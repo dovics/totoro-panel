@@ -44,6 +44,9 @@ function currentRoute(): Route {
   // HYPE-113: users lives inside the subs page; legacy user hashes resolve
   // here too (redirectLegacyHash normalizes them, this covers first paint).
   if (h === "subs" || h === "users" || h === "users/subs") return "subs";
+  // HYPE-113: #/settings/<tab> deep links onto the settings page; plain
+  // #/settings (the sidebar link) falls through to the NAV_GROUPS match.
+  if (h.startsWith("settings/")) return "settings";
   for (const g of NAV_GROUPS) {
     for (const n of g.items) {
       if (n.key === h) return h as Route;

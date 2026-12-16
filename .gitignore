@@ -22,3 +22,6 @@ deploy/dist/
 web/tsconfig.tsbuildinfo
 .tmp-test-*/
 scripts-e2e-stats.ts
+
+# e2e scratch (screenshots, cdp scripts)
+panel/.e2e/

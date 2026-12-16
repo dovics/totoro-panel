@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { useTheme, THEME_LABELS, THEME_OPTIONS } from "../theme";
+import { ThemeIcon } from "../components/ThemeIcon";
 import { SetupWizard } from "./Servers";
 
 export default function LoginPage({ onLogin }: { onLogin: () => void }) {
@@ -9,6 +11,9 @@ export default function LoginPage({ onLogin }: { onLogin: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // HYPE-113: login page carries its own theme entry (pre-auth surface)
+  const { choice: themeChoice, resolved: themeResolved, setChoice: setThemeChoice } = useTheme();
+  const [themeOpen, setThemeOpen] = useState(false);
 
   useEffect(() => {
     api
@@ -41,7 +46,42 @@ export default function LoginPage({ onLogin }: { onLogin: () => void }) {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
+    <div className="relative flex min-h-screen items-center justify-center px-4">
+      {/* HYPE-113: pre-auth theme switcher, fixed top-right */}
+      <div className="absolute right-4 top-4">
+        <button
+          type="button"
+          onClick={() => setThemeOpen((v) => !v)}
+          aria-expanded={themeOpen}
+          title={`主题：${THEME_LABELS[themeChoice]}`}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+        >
+          <ThemeIcon theme={themeResolved} />
+          <span>{THEME_LABELS[themeChoice]}</span>
+        </button>
+        {themeOpen && (
+          <div className="absolute right-0 top-10 z-20 w-32 rounded-lg border border-zinc-800 bg-zinc-900 p-1">
+            {THEME_OPTIONS.map((o) => (
+              <button
+                key={o.key}
+                type="button"
+                onClick={() => {
+                  setThemeChoice(o.key);
+                  setThemeOpen(false);
+                }}
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs ${
+                  themeChoice === o.key
+                    ? "bg-indigo-600/20 text-indigo-300"
+                    : "text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
+                }`}
+              >
+                <ThemeIcon theme={o.key} />
+                <span>{o.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       <form onSubmit={submit} className="card w-full max-w-sm space-y-4">
         <div className="flex items-center gap-2 text-xl font-semibold">
           <span>🍥</span>
