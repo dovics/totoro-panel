@@ -55,19 +55,6 @@ export function resetLocalEgressAutostart(): void {
   startInfo.delete(LOCAL_SERVER_ID);
 }
 
-/** Non-loopback listen host = the mixed inbound would leave the machine. */
-export function isLoopbackListenHost(host: string): boolean {
-  const h = (host || "127.0.0.1").trim().toLowerCase();
-  if (h === "localhost" || h === "::1") return true;
-  if (h === "127.0.0.1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
-  return false;
-}
-
-/** True when a mixed inbound without users would listen on this address. */
-function mixedAuthConfigured(username: string, password: string): boolean {
-  return !!(username || password);
-}
-
 function markStartInfo(patch: Partial<LocalEgressStartInfo>): void {
   const prev = startInfo.get(LOCAL_SERVER_ID) ?? {
     startedBy: "manual" as const,
@@ -90,9 +77,6 @@ function markStartInfo(patch: Partial<LocalEgressStartInfo>): void {
  *    is no chain target yet, so an enabled egress would silently degrade
  *    to direct — the bootstrap wizard + card prompt handle first-time
  *    setup instead.
- *  - Guardrail: a non-loopback listenHost WITHOUT mixed auth is never
- *    auto-started (an unauthenticated proxy must not silently re-expose
- *    itself after every reboot); the resume fails with a clear reason.
  */
 export async function resumeLocalEgress(): Promise<void> {
   const cfg = getLocalEgress();
@@ -144,17 +128,6 @@ async function resumeInner(
   cfg: ReturnType<typeof getLocalEgress>,
   fail: (error: string) => Promise<void>,
 ): Promise<void> {
-  // Security guardrail: never re-expose an unauthenticated proxy on a
-  // non-loopback address after an unattended restart.
-  const loopback = isLoopbackListenHost(cfg.listenHost);
-  const authed = mixedAuthConfigured(cfg.auth.username, cfg.auth.password);
-  if (!loopback && !authed) {
-    await fail(
-      `自动启动已拒绝：监听地址 ${cfg.listenHost} 为非回环地址且未设置 mixed 认证，需先设置认证或改回 127.0.0.1（避免重启后意外对外暴露无认证代理）`,
-    );
-    return;
-  }
-
   // Port guard: when the panel process comes back the old listener is gone,
   // so a held port means a foreign process took it — sing-box would start
   // and immediately die. Same exemption as the manual PUT route: when our

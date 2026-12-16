@@ -14,7 +14,6 @@ import {
   resumeLocalEgress,
   localEgressStartInfo,
   resetLocalEgressAutostart,
-  isLoopbackListenHost,
 } from "../src/lib/local-egress-autostart";
 import { newId } from "../src/lib/auth";
 
@@ -158,16 +157,6 @@ describe("local egress autostart (HYPE-112)", () => {
     expect(getDb().select().from(configState).where(eq(configState.serverId, "local")).all()).toHaveLength(0);
   });
 
-  test("isLoopbackListenHost covers localhost, v4 loopback and IPv6", () => {
-    expect(isLoopbackListenHost("127.0.0.1")).toBe(true);
-    expect(isLoopbackListenHost("localhost")).toBe(true);
-    expect(isLoopbackListenHost("127.8.8.8")).toBe(true);
-    expect(isLoopbackListenHost("::1")).toBe(true);
-    expect(isLoopbackListenHost("0.0.0.0")).toBe(false);
-    expect(isLoopbackListenHost("192.168.1.10")).toBe(false);
-    expect(isLoopbackListenHost("")).toBe(true);
-  });
-
   test("enabled=false never starts anything", async () => {
     await api("POST", "/api/auth/login", { username: "admin", password: "admin123" });
     saveLocalEgress({ ...getLocalEgress(), enabled: false, autoStart: true });
@@ -194,29 +183,46 @@ describe("local egress autostart (HYPE-112)", () => {
     expect(getLocalEgress().autoStart).toBe(true);
   });
 
-  test("resume refuses a non-loopback listen without mixed auth, with audit + lastError", async () => {
-    saveLocalEgress({
-      ...getLocalEgress(),
-      enabled: true,
-      autoStart: true,
-      listenHost: "0.0.0.0",
-      auth: { username: "", password: "" },
-    });
-    const before = getDb().select().from(auditLogs).all().length;
-    await resumeLocalEgress();
-    expect(statusLocal("local").running).toBe(false);
-    const [state] = getDb().select().from(configState).where(eq(configState.serverId, "local")).all();
-    expect(state?.status).toBe("failed");
-    expect(state?.lastError).toContain("非回环");
-    const entry = getDb()
-      .select()
-      .from(auditLogs)
-      .all()
-      .slice(before)
-      .find((a) => a.action === "local-egress.autostart");
-    expect(entry).toBeTruthy();
-    expect(entry!.panelUsername).toBe("system");
-    expect(entry!.detail).toContain("非回环");
+  test("stub-binary resume: non-loopback listen without mixed auth still auto-starts (guardrail removed)", async () => {
+    await api("POST", "/api/auth/login", { username: "admin", password: "admin123" });
+    seedChainTarget();
+    const prev = process.env.TOTORO_SINGBOX_BIN;
+    const stub = writeStubSingbox("./.tmp-test-autostart/stub-bin-open");
+    process.env.TOTORO_SINGBOX_BIN = stub;
+    resetLocalEgressAutostart();
+    try {
+      saveLocalEgress({
+        ...getLocalEgress(),
+        enabled: true,
+        autoStart: true,
+        listenHost: "0.0.0.0",
+        port: 2091,
+        auth: { username: "", password: "" },
+        chainServerId: "srv-auto",
+        chainInboundId: "inb-auto",
+      });
+      await resumeLocalEgress();
+      const sup = statusLocal("local");
+      expect(sup.running).toBe(true);
+      expect(sup.startedBy).toBe("auto");
+      const info = localEgressStartInfo();
+      expect(info.startedBy).toBe("auto");
+      expect(info.resumeError).toBeNull();
+      const [state] = getDb().select().from(configState).where(eq(configState.serverId, "local")).all();
+      expect(state?.status).toBe("ok");
+      const applied = JSON.parse(String(state?.configJson ?? ""));
+      const mixed = (applied.inbounds ?? []).find((i: { tag?: string }) => i.tag === "egress-mixed");
+      expect(mixed?.listen).toBe("0.0.0.0");
+      expect(mixed?.listen_port).toBe(2091);
+      const audits = getDb().select().from(auditLogs).all();
+      expect(
+        audits.some((a) => a.action === "local-egress.autostart" && a.detail?.includes("自动恢复本机代理")),
+      ).toBe(true);
+    } finally {
+      if (prev === undefined) delete process.env.TOTORO_SINGBOX_BIN;
+      else process.env.TOTORO_SINGBOX_BIN = prev;
+      stopAllLocal();
+    }
   });
 
   test("resume surfaces a missing sing-box binary as a failed autostart (no crash)", async () => {
@@ -340,6 +346,10 @@ describe("local egress autostart (HYPE-112)", () => {
     if (!hasSingbox) return; // binary-dependent: skipped like other suites
     saveLocalEgress({
       ...getLocalEgress(),
+      // own port: the happy-path test above just killed an instance on 2089,
+      // and on Windows the kill lands asynchronously — a fresh port keeps
+      // this case out of that release race
+      port: 2092,
       chainServerId: null,
       chainInboundId: null,
     });
