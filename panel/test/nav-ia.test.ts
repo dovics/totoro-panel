@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 /**
@@ -43,22 +43,86 @@ describe("navigation IA", () => {
     }
   });
 
-  test("no emoji or symbol glyphs in the files this task owns", () => {
-    // HYPE-91: the frontend forbids emoji & symbol glyphs. Historical pages
-    // still carry ✓/⚠-style symbols (regression being tracked separately);
-    // this guard pins the surfaces HYPE-110/HYPE-113 created or rewrote.
-    const owned = [
-      appTsx,
-      monitorTsx,
-      readFileSync(path.join(webDir, "pages", "Subs.tsx"), "utf8"),
-      readFileSync(path.join(webDir, "pages", "Users.tsx"), "utf8"),
-      readFileSync(path.join(webDir, "pages", "ServerDetail.tsx"), "utf8"),
-      readFileSync(path.join(webDir, "pages", "ServerNodes.tsx"), "utf8"),
-    ];
+  test("no emoji or symbol glyphs anywhere in web/src (HYPE-91 + HYPE-116 M4-3)", () => {
+    // HYPE-91: the frontend forbids emoji & symbol glyphs. HYPE-116 M4-3
+    // finished the cleanup — the whole web/src tree is now covered, so a
+    // regression in any page or component fails the guard.
     const emoji = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{1F1E6}-\u{1F1FF}]/u;
-    for (const src of owned) {
-      expect(emoji.test(src)).toBe(false);
+    const stack: string[] = [webDir];
+    while (stack.length) {
+      const dir = stack.pop()!;
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) stack.push(full);
+        else if (/\.(tsx?|css)$/.test(entry.name)) {
+          const src = readFileSync(full, "utf8");
+          // Strip comments first: they may legitimately NAME a removed glyph
+          // (e.g. "was the 🍥 emoji") without rendering one.
+          const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+          expect(emoji.test(code), `${full} carries an emoji/symbol glyph`).toBe(false);
+        }
+      }
     }
+  });
+
+  test("no native confirm() calls remain (HYPE-116 M4-2)", () => {
+    // Every dangerous action must go through the shared ConfirmDialog
+    // (useConfirm + ConfirmHost in components/ui.tsx).
+    const stack: string[] = [webDir];
+    while (stack.length) {
+      const dir = stack.pop()!;
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) stack.push(full);
+        else if (/\.tsx?$/.test(entry.name)) {
+          const src = readFileSync(full, "utf8");
+          expect(src).not.toMatch(/\bwindow\.confirm\s*\(/);
+          expect(src).not.toMatch(/(?<![.\w])confirm\s*\(\s*["'`]/);
+        }
+      }
+    }
+  });
+
+  test("HYPE-116 M4 shared modules exist and pages use them", () => {
+    const ui = readFileSync(path.join(webDir, "components", "ui.tsx"), "utf8");
+    for (const exp of ["export function toast", "export function useConfirm", "export function ConfirmHost", "export function ToastHost", "export function Skeleton", "export function EmptyState"]) {
+      expect(ui).toContain(exp);
+    }
+    // format helpers are a single source (were duplicated in 3 pages)
+    const fmt = readFileSync(path.join(webDir, "lib", "format.ts"), "utf8");
+    for (const exp of ["export function fmtBytes", "export function fmtRate", "export function fmtDuration"]) {
+      expect(fmt).toContain(exp);
+    }
+    // no page re-declares the helpers locally
+    const pagesDir = path.join(webDir, "pages");
+    const stack: string[] = [pagesDir];
+    while (stack.length) {
+      const dir = stack.pop()!;
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) stack.push(full);
+        else if (/\.tsx?$/.test(entry.name)) {
+          const src = readFileSync(full, "utf8");
+          expect(src, `${full} re-declares fmtBytes`).not.toMatch(/function fmtBytes\s*\(/);
+          expect(src, `${full} re-declares fmtRate`).not.toMatch(/function fmtRate\s*\(/);
+          expect(src, `${full} re-declares fmtDuration`).not.toMatch(/function fmtDuration\s*\(/);
+          expect(src, `${full} re-declares TUNNEL_BADGE`).not.toMatch(/const TUNNEL_BADGE/);
+        }
+      }
+    }
+    // dead code removed (HYPE-116 M4-1)
+    expect(readdirSync(pagesDir)).not.toContain("Server.tsx");
+    expect(readdirSync(pagesDir)).not.toContain("Placeholder.tsx");
+    // brand favicon shipped (HYPE-116 M4-3)
+    const favicon = readFileSync(path.resolve(webDir, "..", "public", "favicon.svg"), "utf8");
+    expect(favicon).toContain("svg");
+    const indexHtml = readFileSync(path.resolve(webDir, "..", "index.html"), "utf8");
+    expect(indexHtml).toContain('rel="icon"');
+    expect(indexHtml).toContain("/favicon.svg");
+    // monitor hoists per-tab toolbars into the single shared strip (M4-4)
+    expect(monitorTsx).toContain("toolbar={false}");
+    expect(monitorTsx).toContain("enforceSignal");
+    expect(monitorTsx).toContain("reconnectSignal");
   });
 
   test("legacy hashes redirect to their new homes", () => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type SubFormat, type SubProfile, type SubRouteRule, type SubTokenRow } from "../api";
 import UsersSection from "./Users";
+import { useConfirm, toast } from "../components/ui";
 
 /**
  * 订阅页 (HYPE-113) — 用户与订阅同页管理。
@@ -87,11 +88,13 @@ function previewConfig(profile: { rules: SubRouteRule[]; finalOutbound: string; 
 }
 
 export default function SubsPage() {
+  // HYPE-116 M4-2: native confirm() replaced by the shared ConfirmDialog; the
+  // 2.5s inline success line becomes a toast.
+  const confirm = useConfirm();
   const [profiles, setProfiles] = useState<SubProfile[]>([]);
   const [tokens, setTokens] = useState<SubTokenRow[]>([]);
   const [users, setUsers] = useState<{ id: string; username: string }[]>([]);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [copied, setCopied] = useState("");
   const [qrTokenId, setQrTokenId] = useState<string | null>(null);
   const [qrMode, setQrMode] = useState<"singbox" | "url">("singbox");
@@ -134,8 +137,7 @@ export default function SubsPage() {
   }, [profiles]);
 
   const flash = (text: string) => {
-    setMessage(text);
-    setTimeout(() => setMessage(""), 2500);
+    toast(text, "ok");
   };
 
   // ---------- profile editor ----------
@@ -208,7 +210,13 @@ export default function SubsPage() {
 
   const removeProfile = async (p: SubProfile) => {
     const who = p.tokenCount ? `（${p.tokenCount} 个订阅正在使用，删除后它们将回退默认档案）` : "";
-    if (!confirm(`确认删除分流档案「${p.name}」${who}？`)) return;
+    const ok = await confirm({
+      title: `删除分流档案「${p.name}」`,
+      message: `确认删除该分流档案${who}？`,
+      confirmLabel: "删除",
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       await api.deleteSubProfile(p.id);
       flash("已删除");
@@ -219,7 +227,13 @@ export default function SubsPage() {
   };
 
   const resetBuiltin = async () => {
-    if (!confirm("将内置默认档案恢复为出厂规则（国内直连 + 全局代理）？当前自定义规则会丢失。")) return;
+    const ok = await confirm({
+      title: "恢复默认分流档案",
+      message: "将内置默认档案恢复为出厂规则（国内直连 + 全局代理）？当前自定义规则会丢失。",
+      confirmLabel: "恢复出厂规则",
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       await api.resetSubProfile("profile-default");
       flash("已恢复默认规则");
@@ -262,7 +276,13 @@ export default function SubsPage() {
   };
 
   const rotateToken = async (t: SubTokenRow) => {
-    if (!confirm(`确认重置 ${t.username ?? "该用户"} 的订阅 token？旧链接立即失效。`)) return;
+    const ok = await confirm({
+      title: `重置订阅 token（${t.username ?? "该用户"}）`,
+      message: "确认重置？旧订阅链接立即失效，客户端需重新导入。",
+      confirmLabel: "重置",
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       const r = await api.rotateSubToken(t.id);
       await navigator.clipboard.writeText(r.subUrl).catch(() => undefined);
@@ -274,7 +294,13 @@ export default function SubsPage() {
   };
 
   const revokeToken = async (t: SubTokenRow) => {
-    if (!confirm(`确认吊销 ${t.username ?? "该用户"} 的订阅 token？`)) return;
+    const ok = await confirm({
+      title: `吊销订阅 token（${t.username ?? "该用户"}）`,
+      message: "确认吊销？该用户的订阅链接立即失效。",
+      confirmLabel: "吊销",
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       await api.revokeSubToken(t.id);
       flash("已吊销");
@@ -357,7 +383,6 @@ export default function SubsPage() {
       </div>
 
       {error && <div className="card text-sm text-red-400">{error}</div>}
-      {message && <div className="card text-sm text-emerald-400">{message}</div>}
 
       {/* ---------- users (HYPE-113: 原独立「用户」页迁入) ---------- */}
       <section id="users">

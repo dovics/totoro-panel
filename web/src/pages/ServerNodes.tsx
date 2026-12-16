@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type Inbound, type ProxyUser, type Server, type ServerDrift } from "../api";
+import { useConfirm } from "../components/ui";
 
 /**
  * HYPE-110: the node (inbound) inventory lives inside the server detail
@@ -35,6 +36,8 @@ const DEFAULT_HY2 = {
 };
 
 export default function ServerNodesSection({ server }: { server: Server }) {
+  // HYPE-116 M4-2: native confirm() replaced by the shared ConfirmDialog.
+  const confirm = useConfirm();
   const [inbounds, setInbounds] = useState<Inbound[]>([]);
   const [users, setUsers] = useState<ProxyUser[]>([]);
   const [drift, setDrift] = useState<ServerDrift | null>(null);
@@ -158,7 +161,13 @@ export default function ServerNodesSection({ server }: { server: Server }) {
   };
 
   const remove = async (inb: Inbound) => {
-    if (!confirm(`确认删除入站 ${inb.tag}？其上的用户凭证将一并删除。`)) return;
+    const ok = await confirm({
+      title: `删除入站 ${inb.tag}`,
+      message: "该入站上的用户凭证将一并删除，客户端对应节点立即失效。",
+      confirmLabel: "删除",
+      tone: "danger",
+    });
+    if (!ok) return;
     await api.deleteInbound(inb.id);
     refresh();
   };

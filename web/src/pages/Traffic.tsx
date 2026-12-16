@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type TrafficOverviewRow, type DailyPoint, type UserTrafficBundle, type QuotaEventRow } from "../api";
-import { fmtBytes, fmtRate } from "./LiveConnections";
+import { fmtBytes, fmtRate } from "../lib/format";
 import { StackedBarChart } from "../components/charts";
+import { useConfirm, Skeleton } from "../components/ui";
 
 /**
  * Traffic statistics & quota management (stage 6, HYPE-87).
@@ -74,8 +75,15 @@ function UserDrawer({ userId, onClose, onChanged }: { userId: string; onClose: (
     refresh();
   }, [refresh]);
 
+  const confirm = useConfirm();
+
   const unblock = async () => {
-    if (!confirm("确认解除该用户的配额/到期禁用？配额周期将重新计算。")) return;
+    const ok = await confirm({
+      title: "解除禁用",
+      message: "解除该用户的配额/到期禁用？配额周期将重新计算。",
+      confirmLabel: "解除禁用",
+    });
+    if (!ok) return;
     try {
       await api.unblockUser(userId);
       refresh();
@@ -104,7 +112,12 @@ function UserDrawer({ userId, onClose, onChanged }: { userId: string; onClose: (
         </div>
         {error && <div className="card mb-3 text-sm text-red-400">{error}</div>}
         {!bundle ? (
-          <div className="text-zinc-500">加载中…</div>
+          <div className="space-y-2">
+            {/* HYPE-116 M4-2: skeleton instead of the bare 加载中… line */}
+            <Skeleton className="h-4 w-2/3" />
+            <Skeleton className="h-4 w-1/2" />
+            <Skeleton className="h-24 w-full" />
+          </div>
         ) : (
           <div className="space-y-4">
             <div className="card">
@@ -192,19 +205,42 @@ function UserDrawer({ userId, onClose, onChanged }: { userId: string; onClose: (
 export default function TrafficPage({
   serverId = null,
   embedded = false,
+  toolbar = true,
+  days: daysProp,
+  onDaysChange,
+  enforceSignal = 0,
 }: {
   /** HYPE-110: optional instance filter; null = all instances. */
   serverId?: string | null;
   /** Hide the page header when embedded in 运营监控. */
   embedded?: boolean;
+  /** HYPE-116 M4-4: when embedded in Monitor with toolbar={false}, this
+   *  page's own toolbar (range select + quota check) is dropped — Monitor's
+   *  shared strip hoists those controls; an incrementing enforceSignal
+   *  triggers the quota check. */
+  toolbar?: boolean;
+  /** Hoisted state for the toolbar={false} embedded mode. */
+  days?: number;
+  onDaysChange?: (d: number) => void;
+  enforceSignal?: number;
 } = {}) {
   const [rows, setRows] = useState<TrafficOverviewRow[]>([]);
   const [summary, setSummary] = useState<DailyPoint[]>([]);
-  const [days, setDays] = useState(7);
+  const [localDays, setLocalDays] = useState(7);
   const [focusUser, setFocusUser] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [enforcing, setEnforcing] = useState(false);
   const [enforceMsg, setEnforceMsg] = useState("");
+
+  // HYPE-116 M4-4: in the hoisted (toolbar={false}) embedded mode the range
+  // selection lives in Monitor's shared strip; otherwise keep local state.
+  const days = daysProp ?? localDays;
+  const setDays = (d: number) => {
+    setLocalDays(d);
+    onDaysChange?.(d);
+  };
+
+  const confirm = useConfirm();
 
   const refresh = useCallback(async () => {
     try {
@@ -224,6 +260,9 @@ export default function TrafficPage({
     const t = setInterval(refresh, 30_000);
     return () => clearInterval(t);
   }, [refresh]);
+
+  // HYPE-116 M4-4: honor the hoisted 立即检查配额 button in Monitor's strip.
+  const enforceRef = useRef<() => void>(() => {});
 
   const chartSeries = useMemo(() => fillDays(summary, days), [summary, days]);
 
@@ -259,8 +298,19 @@ export default function TrafficPage({
     }
   };
 
+  // HYPE-116 M4-4: honor the hoisted 立即检查配额 button in Monitor's strip.
+  enforceRef.current = enforce;
+  useEffect(() => {
+    if (enforceSignal > 0) enforceRef.current();
+  }, [enforceSignal]);
+
   const unblockRow = async (row: TrafficOverviewRow) => {
-    if (!confirm(`确认解除 ${row.username} 的禁用？配额周期将重新计算。`)) return;
+    const ok = await confirm({
+      title: `解除 ${row.username} 的禁用`,
+      message: "解除禁用后该用户立即可用，配额周期将重新计算。",
+      confirmLabel: "解除禁用",
+    });
+    if (!ok) return;
     try {
       await api.unblockUser(row.id);
       refresh();
@@ -286,7 +336,10 @@ export default function TrafficPage({
           </div>
         </div>
       )}
-      {embedded && (
+      {/* HYPE-116 M4-4: the embedded inner toolbar only renders when the
+          host page did not opt out (Monitor passes toolbar={false} and owns
+          range + quota check in its shared strip). */}
+      {embedded && toolbar && (
         <div className="flex flex-wrap items-center justify-end gap-2">
           <select className="input w-auto" value={days} onChange={(e) => setDays(Number(e.target.value))}>
             <option value={7}>近 7 天</option>
@@ -439,6 +492,3 @@ export default function TrafficPage({
     </div>
   );
 }
-
-// re-export for the dashboard to reuse
-export { fmtRate };

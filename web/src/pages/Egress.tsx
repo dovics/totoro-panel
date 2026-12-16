@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type Inbound, type LocalEgressSettings, type LocalEgressStatus, type Server } from "../api";
 import LocalProxyInsights from "./LocalProxyInsights";
+import { IconCheck, IconCross, IconWarn } from "../components/icons";
+import { Skeleton } from "../components/ui";
 
 type Msg = { kind: "ok" | "err" | "warn"; text: string } | null;
 
@@ -130,6 +132,112 @@ export default function EgressPage() {
   // get back to an editable state (no deadlock).
   const formLocked = !!status?.running;
 
+  // HYPE-116 M4-4: the runtime status card renders FIRST (status is what
+  // people check most often; the form below it is read-only while running).
+  const statusCard = (
+    <div className="card space-y-3">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-medium text-zinc-300">运行状态</h2>
+        <div className="flex gap-2">
+          <button className="btn-ghost" disabled={busy || formLocked} onClick={() => lifecycle("start")}>
+            启动本机 sing-box
+          </button>
+          <button className="btn-ghost" disabled={busy} onClick={() => lifecycle("stop")}>
+            停止
+          </button>
+        </div>
+      </div>
+      {status ? (
+        <div className="space-y-1.5 text-sm text-zinc-300">
+          <div className="flex justify-between">
+            <span className="text-zinc-500">本机代理</span>
+            <span className={cfg?.enabled ? "text-emerald-400" : "text-zinc-400"}>
+              {cfg?.enabled ? "已启用" : "未启用"}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-zinc-500">面板启动时自动拉起</span>
+            <span className={cfg?.autoStart !== false ? "text-emerald-400" : "text-zinc-400"}>
+              {cfg?.autoStart !== false ? "已开启" : "已关闭"}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-zinc-500">本机 sing-box</span>
+            <span className={status.running ? "text-emerald-400" : "text-red-400"}>
+              {status.running ? `运行中（PID ${status.pid ?? "-"}）` : "未运行"}
+            </span>
+          </div>
+          {status.running && (
+            <div className="flex justify-between">
+              <span className="text-zinc-500">本次启动</span>
+              <span>
+                {status.startedBy === "auto" ? "自动（面板启动恢复）" : "手动"}
+                {status.startedAt
+                  ? ` · ${new Date(status.startedAt).toLocaleString("zh-CN", { hour12: false })}`
+                  : ""}
+              </span>
+            </div>
+          )}
+          <div className="flex justify-between">
+            <span className="text-zinc-500">混合入站</span>
+            <span>{cfg?.enabled ? `${status.listenHost}:${status.port}` : "-"}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-zinc-500">链路目标</span>
+            {status.chain === null ? (
+              <span>未配置</span>
+            ) : status.chain.ok ? (
+              <span className="inline-flex items-center gap-1 text-emerald-400">
+                <IconCheck /> {status.chain.tag}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-red-400">
+                <IconCross /> {status.chain.reason}
+              </span>
+            )}
+          </div>
+          {status.degraded && (
+            <div className="flex items-start gap-1.5 rounded-lg border border-amber-800/60 bg-amber-950/40 p-2 text-xs text-amber-300">
+              <IconWarn className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                出口降级为 direct：{status.degraded}。发往混合端口的流量正直接从本机出网，不经代理。
+              </span>
+            </div>
+          )}
+          {status.resumeError && (
+            <div className="flex items-start gap-1.5 rounded-lg border border-amber-800/60 bg-amber-950/40 p-2 text-xs text-amber-300">
+              <IconWarn className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>面板启动时自动拉起失败：{status.resumeError}</span>
+            </div>
+          )}
+          <div className="flex justify-between">
+            <span className="text-zinc-500">最近配置应用</span>
+            <span>
+              {status.appliedAt ? new Date(status.appliedAt).toLocaleString("zh-CN", { hour12: false }) : "—"}
+              {status.applyStatus ? `（${status.applyStatus === "ok" ? "成功" : "失败"}）` : ""}
+            </span>
+          </div>
+          {status.lastError && (
+            <div className="rounded-lg bg-red-950/40 p-2 text-xs text-red-400">{status.lastError}</div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {/* HYPE-116 M4-2: skeleton instead of the bare 加载中… line */}
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-4 w-1/2" />
+          <Skeleton className="h-4 w-3/5" />
+        </div>
+      )}
+      <p className="text-xs text-zinc-600">
+        停止本机 sing-box 后即可修改下方设置；保存并应用会重新启动。
+      </p>
+      <p className="text-xs text-zinc-600">
+        使用示例（PowerShell）：<code className="text-zinc-500">$env:HTTPS_PROXY="http://127.0.0.1:{cfg?.port ?? 2080}"</code>
+      </p>
+    </div>
+  );
+
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold">本机代理</h1>
@@ -140,6 +248,8 @@ export default function EgressPage() {
       </p>
 
       <div className="grid gap-4 lg:grid-cols-2">
+        {statusCard}
+
         <form className="card space-y-3" onSubmit={save}>
           <h2 className="text-sm font-medium text-zinc-300">代理设置</h2>
           {formLocked && (
@@ -258,93 +368,6 @@ export default function EgressPage() {
             <span className="text-xs text-zinc-600">保存即走标准 apply 流水线，失败不影响现有配置。</span>
           </div>
         </form>
-
-        <div className="card space-y-3">
-          <h2 className="text-sm font-medium text-zinc-300">运行状态</h2>
-          {status ? (
-            <div className="space-y-1.5 text-sm text-zinc-300">
-              <div className="flex justify-between">
-                <span className="text-zinc-500">本机代理</span>
-                <span className={cfg?.enabled ? "text-emerald-400" : "text-zinc-400"}>
-                  {cfg?.enabled ? "已启用" : "未启用"}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-zinc-500">面板启动时自动拉起</span>
-                <span className={cfg?.autoStart !== false ? "text-emerald-400" : "text-zinc-400"}>
-                  {cfg?.autoStart !== false ? "已开启" : "已关闭"}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-zinc-500">本机 sing-box</span>
-                <span className={status.running ? "text-emerald-400" : "text-red-400"}>
-                  {status.running ? `运行中（PID ${status.pid ?? "-"}）` : "未运行"}
-                </span>
-              </div>
-              {status.running && (
-                <div className="flex justify-between">
-                  <span className="text-zinc-500">本次启动</span>
-                  <span>
-                    {status.startedBy === "auto" ? "自动（面板启动恢复）" : "手动"}
-                    {status.startedAt
-                      ? ` · ${new Date(status.startedAt).toLocaleString("zh-CN", { hour12: false })}`
-                      : ""}
-                  </span>
-                </div>
-              )}
-              <div className="flex justify-between">
-                <span className="text-zinc-500">混合入站</span>
-                <span>{cfg?.enabled ? `${status.listenHost}:${status.port}` : "-"}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-zinc-500">链路目标</span>
-                <span>
-                  {status.chain === null
-                    ? "未配置"
-                    : status.chain.ok
-                      ? `✓ ${status.chain.tag}`
-                      : `✗ ${status.chain.reason}`}
-                </span>
-              </div>
-              {status.degraded && (
-                <div className="rounded-lg border border-amber-800/60 bg-amber-950/40 p-2 text-xs text-amber-300">
-                  ⚠ 出口降级为 direct：{status.degraded}。发往混合端口的流量正直接从本机出网，不经代理。
-                </div>
-              )}
-              {status.resumeError && (
-                <div className="rounded-lg border border-amber-800/60 bg-amber-950/40 p-2 text-xs text-amber-300">
-                  ⚠ 面板启动时自动拉起失败：{status.resumeError}
-                </div>
-              )}
-              <div className="flex justify-between">
-                <span className="text-zinc-500">最近配置应用</span>
-                <span>
-                  {status.appliedAt ? new Date(status.appliedAt).toLocaleString("zh-CN", { hour12: false }) : "—"}
-                  {status.applyStatus ? `（${status.applyStatus === "ok" ? "成功" : "失败"}）` : ""}
-                </span>
-              </div>
-              {status.lastError && (
-                <div className="rounded-lg bg-red-950/40 p-2 text-xs text-red-400">{status.lastError}</div>
-              )}
-            </div>
-          ) : (
-            <div className="text-sm text-zinc-500">加载中…</div>
-          )}
-          <div className="flex gap-2 pt-1">
-            <button className="btn-ghost" disabled={busy || formLocked} onClick={() => lifecycle("start")}>
-              启动本机 sing-box
-            </button>
-            <button className="btn-ghost" disabled={busy} onClick={() => lifecycle("stop")}>
-              停止
-            </button>
-          </div>
-          <p className="text-xs text-zinc-600">
-            停止本机 sing-box 后即可修改上方设置；保存并应用会重新启动。
-          </p>
-          <p className="text-xs text-zinc-600">
-            使用示例（PowerShell）：<code className="text-zinc-500">$env:HTTPS_PROXY="http://127.0.0.1:{cfg?.port ?? 2080}"</code>
-          </p>
-        </div>
       </div>
 
       {/* 本机实时流量洞察 (HYPE-105)：客户端 TOP + 目标 TOP，实例运行时显示 */}

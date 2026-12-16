@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CollectorState, type LogEntry, type LogStatusReply, type StoredLog } from "../../api";
+import { fmtBytes } from "../../lib/format";
+import { useConfirm } from "../../components/ui";
+
+/** Inline busy indicator (replaces the 加载中… text inside buttons). */
+function Spinner() {
+  return (
+    <svg className="inline h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeOpacity="0.25" strokeWidth="4" />
+      <path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 /**
  * Log viewer (M3-3, now the 日志 tab inside Settings): realtime sing-box log
@@ -24,18 +36,6 @@ const COLLECTOR_BADGE: Record<CollectorState["status"], { cls: string; label: st
   error: { cls: "badge-red", label: "采集器错误" },
 };
 
-function fmtBytes(bytes: number): string {
-  if (!bytes) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
-  let v = bytes;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i += 1;
-  }
-  return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
-}
-
 function fmtTime(iso: string): string {
   return iso.replace("T", " ").slice(2, 19);
 }
@@ -44,6 +44,8 @@ function fmtTime(iso: string): string {
 type LogFrame = { type: "log"; serverId: string; entry: LogEntry };
 
 export default function LogsSection({ servers }: { servers: { id: string; name: string; type: string }[] }) {
+  // HYPE-116 M4-2: native confirm() replaced by the shared ConfirmDialog.
+  const confirm = useConfirm();
   const [serverId, setServerId] = useState<string>("");
   // HYPE-106: the local panel instance (id 'local') is prepended so its
   // logs stay selectable; the servers API only returns SSH rows now.
@@ -191,7 +193,13 @@ export default function LogsSection({ servers }: { servers: { id: string; name: 
   };
 
   const prune = async () => {
-    if (!confirm("按保留策略立即清理过期日志？（SQL 记录 + 滚动文件）")) return;
+    const ok = await confirm({
+      title: "立即清理过期日志",
+      message: "按保留策略立即清理过期日志？（SQL 记录 + 滚动文件）",
+      confirmLabel: "清理",
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       await api.logPrune();
       await pollStatusOnce(activeId, setStatus);
@@ -332,7 +340,7 @@ export default function LogsSection({ servers }: { servers: { id: string; name: 
                 历史检索结果：{shown.length} 条
                 {history.length > 0 && (
                   <button className="ml-3 text-indigo-300 hover:text-indigo-200" disabled={loadOlder} onClick={() => void olderPage()}>
-                    {loadOlder ? "加载中…" : "加载更早 →"}
+                    {loadOlder ? <Spinner /> : "加载更早"}
                   </button>
                 )}
               </>

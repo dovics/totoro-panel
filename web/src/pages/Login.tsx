@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useTheme, THEME_LABELS, THEME_OPTIONS } from "../theme";
 import { ThemeIcon } from "../components/ThemeIcon";
-import { SetupWizard } from "./Servers";
+import { BrandMark } from "../components/icons";
+import { Skeleton } from "../components/ui";
+import SetupWizard from "./SetupWizard";
 
 export default function LoginPage({ onLogin }: { onLogin: () => void }) {
   const [checking, setChecking] = useState(true);
@@ -38,7 +40,12 @@ export default function LoginPage({ onLogin }: { onLogin: () => void }) {
   };
 
   if (checking) {
-    return <div className="flex min-h-screen items-center justify-center text-zinc-500">加载中…</div>;
+    return (
+      <div className="flex min-h-screen items-center justify-center text-zinc-500">
+        {/* HYPE-116 M4-2: skeleton instead of the bare 加载中… line */}
+        <Skeleton className="h-6 w-32" />
+      </div>
+    );
   }
 
   if (needsSetup) {
@@ -83,8 +90,9 @@ export default function LoginPage({ onLogin }: { onLogin: () => void }) {
         )}
       </div>
       <form onSubmit={submit} className="card w-full max-w-sm space-y-4">
-        <div className="flex items-center gap-2 text-xl font-semibold">
-          <span>🍥</span>
+        <div className="flex items-center gap-2.5 text-xl font-semibold">
+          {/* HYPE-116 M4-3: inline SVG brand mark (was the 🍥 emoji). */}
+          <BrandMark className="h-7 w-7" />
           <span>Totoro Panel</span>
         </div>
         <div>

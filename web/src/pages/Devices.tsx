@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type DeviceRow } from "../api";
-import { fmtRate, fmtBytes } from "./LiveConnections";
+import { fmtRate, fmtBytes } from "../lib/format";
+import { useConfirm, EmptyState } from "../components/ui";
 
 /**
  * Device registry (M3-1): one card per source IP ever seen on the selected
@@ -23,6 +24,8 @@ function DeviceCard({
   const [notes, setNotes] = useState(device.notes ?? "");
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  // HYPE-116 M4-2: native confirm() replaced by the shared ConfirmDialog.
+  const confirm = useConfirm();
 
   const save = async () => {
     setBusy(true);
@@ -36,7 +39,13 @@ function DeviceCard({
   };
 
   const remove = async () => {
-    if (!confirm(`删除设备 ${device.alias || device.ip} 的台账记录？下次连入会自动重新登记。`)) return;
+    const ok = await confirm({
+      title: `删除设备 ${device.alias || device.ip}`,
+      message: "删除该设备的台账记录？下次连入会自动重新登记。",
+      confirmLabel: "删除",
+      tone: "danger",
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       await api.deleteDevice(device.id);
@@ -185,10 +194,10 @@ export default function DevicesPage({ servers }: { servers: { id: string; name: 
       {error && <div className="card text-sm text-red-400">{error}</div>}
 
       {devices.length === 0 && !error && (
-        <div className="card text-sm text-zinc-500">
-          还没有设备登记。设备在首次通过该服务器的代理连入时自动登记（以来源 IP 识别）；
-          需要先在「实时连接」页建立 SSH 监控隧道。
-        </div>
+        <EmptyState
+          title="还没有设备登记"
+          hint="设备在首次通过该服务器的代理连入时自动登记（以来源 IP 识别）；需要先在「实时连接」页建立 SSH 监控隧道。"
+        />
       )}
 
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">

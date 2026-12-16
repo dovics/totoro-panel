@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type ConfigRevisionDetail, type ConfigRevisionMeta, type ConfigDiffResult } from "../../api";
+import { useConfirm } from "../../components/ui";
 
 const SERVER_ID = "local";
 
@@ -10,6 +11,8 @@ function kindBadge(kind: string): { label: string; cls: string } {
 }
 
 export default function RevisionsSection() {
+  // HYPE-116 M4-2: native confirm() replaced by the shared ConfirmDialog.
+  const confirm = useConfirm();
   const [revisions, setRevisions] = useState<ConfigRevisionMeta[]>([]);
   const [error, setError] = useState("");
   const [message, setMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
@@ -46,7 +49,13 @@ export default function RevisionsSection() {
 
   const reveal = async () => {
     if (!detail) return;
-    if (!confirm("查看明文将显示快照中的全部密钥/凭证，且该操作会记入审计日志。继续？")) return;
+    const ok = await confirm({
+      title: "查看配置明文",
+      message: "查看明文将显示快照中的全部密钥/凭证，且该操作会记入审计日志。继续？",
+      confirmLabel: "查看明文",
+      tone: "danger",
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       const r = await api.revisionReveal(SERVER_ID, detail.rev);
@@ -60,7 +69,13 @@ export default function RevisionsSection() {
   };
 
   const doRollback = async (rev: number) => {
-    if (!confirm(`确认回滚到版本 r${rev}？当前配置会先自动快照，恢复的配置将经 check 校验后应用并重启 sing-box。`)) return;
+    const ok = await confirm({
+      title: `回滚到版本 r${rev}`,
+      message: "当前配置会先自动快照，恢复的配置将经 check 校验后应用并重启 sing-box。",
+      confirmLabel: "回滚",
+      tone: "danger",
+    });
+    if (!ok) return;
     setBusy(true);
     setMessage(null);
     try {
