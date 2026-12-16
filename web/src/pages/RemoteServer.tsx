@@ -4,6 +4,7 @@ import { fmtBytes, fmtRate } from "./LiveConnections";
 import { TunnelBadge } from "./Server";
 import { ImportCard } from "../components/ImportCard";
 import { DriftSyncCard } from "../components/DriftSyncCard";
+import { MiniTrend } from "../components/charts";
 
 /**
  * Remote server management (M2b-1): install sing-box, deploy the rendered
@@ -54,18 +55,6 @@ function MetricsCard({ serverId }: { serverId: string }) {
 
   const s = data?.series ?? [];
   const last = s[s.length - 1];
-  // sparkline path helpers
-  const spark = (vals: number[], max: number, h = 40) => {
-    if (vals.length < 2 || max <= 0) return null;
-    const pts = vals
-      .map((v, i) => `${(i / (vals.length - 1)) * 100},${h - (Math.min(v, max) / max) * h}`)
-      .join(" ");
-    return (
-      <svg viewBox={`0 0 100 ${h}`} preserveAspectRatio="none" className="h-10 w-full">
-        <polyline points={pts} fill="none" stroke="currentColor" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-      </svg>
-    );
-  };
 
   return (
     <div className="card">
@@ -88,25 +77,34 @@ function MetricsCard({ serverId }: { serverId: string }) {
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <div>
             <div className="text-xs text-zinc-500">CPU（当前 {last?.cpuPercent != null && last.cpuPercent >= 0 ? `${last.cpuPercent.toFixed(0)}%` : "—"}）</div>
-            <div className="text-indigo-400">{spark(s.map((p) => Math.max(0, p.cpuPercent)), 100) ?? <div className="py-3" />}</div>
+            <div className="text-indigo-400">
+              {/* HYPE-114 M2-4: borderless polyline → MiniTrend with hover readout */}
+              <MiniTrend id="cpu" ariaLabel="CPU 使用率曲线" color="var(--chart-cpu)" values={s.map((p) => Math.max(0, p.cpuPercent))} formatValue={(v) => `${v.toFixed(0)}%`} />
+            </div>
           </div>
           <div>
             <div className="text-xs text-zinc-500">
               内存（当前 {last ? fmtBytes(last.memUsed) : "—"} / {last ? fmtBytes(last.memTotal) : "—"}）
             </div>
-            <div className="text-emerald-400">{spark(s.map((p) => p.memUsed), Math.max(...s.map((p) => p.memTotal), 1)) ?? <div className="py-3" />}</div>
+            <div className="text-emerald-400">
+              <MiniTrend id="mem" ariaLabel="内存使用曲线" color="var(--chart-mem)" values={s.map((p) => p.memUsed)} formatValue={fmtBytes} />
+            </div>
           </div>
           <div>
             <div className="text-xs text-zinc-500">
               磁盘（{last ? fmtBytes(last.diskUsed) : "—"} / {last ? fmtBytes(last.diskTotal) : "—"}）
             </div>
-            <div className="text-amber-400">{spark(s.map((p) => p.diskUsed), Math.max(...s.map((p) => p.diskTotal), 1)) ?? <div className="py-3" />}</div>
+            <div className="text-amber-400">
+              <MiniTrend id="disk" ariaLabel="磁盘用量曲线" color="var(--chart-disk)" values={s.map((p) => p.diskUsed)} formatValue={fmtBytes} />
+            </div>
           </div>
           <div>
             <div className="text-xs text-zinc-500">
               网络（当前 ↓{last ? fmtRate(last.netRxBps) : "—"} ↑{last ? fmtRate(last.netTxBps) : "—"}）
             </div>
-            <div className="text-sky-400">{spark(s.map((p) => p.netRxBps + p.netTxBps), Math.max(...s.map((p) => p.netRxBps + p.netTxBps), 1)) ?? <div className="py-3" />}</div>
+            <div className="text-sky-400">
+              <MiniTrend id="net" ariaLabel="网络吞吐曲线" color="var(--chart-net)" values={s.map((p) => p.netRxBps + p.netTxBps)} formatValue={fmtRate} />
+            </div>
           </div>
         </div>
       )}

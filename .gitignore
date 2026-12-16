@@ -25,3 +25,5 @@ scripts-e2e-stats.ts
 
 # e2e scratch (screenshots, cdp scripts)
 panel/.e2e/
+panel/.e2e-smoke/
+panel/.tmp-e2e-charts*/

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type TrafficOverviewRow, type DailyPoint, type UserTrafficBundle, type QuotaEventRow } from "../api";
 import { fmtBytes, fmtRate } from "./LiveConnections";
+import { StackedBarChart } from "../components/charts";
 
 /**
  * Traffic statistics & quota management (stage 6, HYPE-87).
@@ -11,8 +12,9 @@ import { fmtBytes, fmtRate } from "./LiveConnections";
  * - Daily stacked bar chart (up/down) for the whole system or one user
  * - User drawer: 30-day curve, device list, quota event history
  *
- * Charts are dependency-free SVG (stacked bars + line/area) — no ECharts
- * bundle for the two chart types the panel actually needs.
+ * Charts come from the shared chart kit (web/src/components/charts,
+ * HYPE-114 M2-1) — still dependency-free SVG, upgraded with hover
+ * tooltips, gridlines and token-based colors.
  */
 
 const users_reset_label: Record<string, string> = {
@@ -33,56 +35,6 @@ function fillDays(series: DailyPoint[], days: number): DailyPoint[] {
     out.push(map.get(d) ?? { day: d, upBytes: 0, downBytes: 0 });
   }
   return out;
-}
-
-/** Stacked bar chart: up (emerald) over down (sky), SVG, zero deps. */
-function DailyChart({ series, height = 180 }: { series: DailyPoint[]; height?: number }) {
-  const max = Math.max(1, ...series.map((p) => p.upBytes + p.downBytes));
-  const barW = 100 / Math.max(series.length, 1);
-  return (
-    <div>
-      <svg viewBox={`0 0 100 ${height}`} preserveAspectRatio="none" className="w-full" style={{ height }}>
-        {[0.25, 0.5, 0.75].map((f) => (
-          <line key={f} x1={0} x2={100} y1={height * f} y2={height * f} stroke="#27272a" strokeWidth={0.5} />
-        ))}
-        {series.map((p, i) => {
-          const total = p.upBytes + p.downBytes;
-          const hTotal = (total / max) * (height - 4);
-          const hDown = (p.downBytes / max) * (height - 4);
-          const hUp = hTotal - hDown;
-          const x = i * barW + barW * 0.15;
-          const w = barW * 0.7;
-          return (
-            <g key={p.day}>
-              {hDown > 0 && (
-                <rect x={x} y={height - hDown} width={w} height={hDown} fill="#38bdf8" opacity={0.85}>
-                  <title>{`${p.day} 下载 ${fmtBytes(p.downBytes)}`}</title>
-                </rect>
-              )}
-              {hUp > 0 && (
-                <rect x={x} y={height - hTotal} width={w} height={hUp} fill="#34d399" opacity={0.85}>
-                  <title>{`${p.day} 上传 ${fmtBytes(p.upBytes)}`}</title>
-                </rect>
-              )}
-              {total === 0 && <rect x={x} y={height - 2} width={w} height={2} fill="#3f3f46" />}
-            </g>
-          );
-        })}
-      </svg>
-      <div className="mt-1 flex justify-between text-[10px] text-zinc-500">
-        {series
-          .filter((_, i) => series.length <= 10 || i % Math.ceil(series.length / 10) === 0)
-          .map((p) => (
-            <span key={p.day}>{dayLabel(p.day)}</span>
-          ))}
-      </div>
-      <div className="mt-1 flex items-center gap-4 text-xs text-zinc-400">
-        <span className="flex items-center gap-1"><span className="inline-block size-2 rounded-sm bg-emerald-400" /> 上传</span>
-        <span className="flex items-center gap-1"><span className="inline-block size-2 rounded-sm bg-sky-400" /> 下载</span>
-        <span className="ml-auto text-zinc-500">峰值 {fmtBytes(max)}</span>
-      </div>
-    </div>
-  );
 }
 
 function QuotaBar({ row }: { row: TrafficOverviewRow }) {
@@ -177,7 +129,7 @@ function UserDrawer({ userId, onClose, onChanged }: { userId: string; onClose: (
               {bundle.daily.length === 0 ? (
                 <div className="py-8 text-center text-sm text-zinc-500">暂无采样数据（需要服务器端 sing-box 支持 v2ray_api 且有流量产生）</div>
               ) : (
-                <DailyChart series={fillDays(bundle.daily, 30)} />
+                <StackedBarChart series={fillDays(bundle.daily, 30)} />
               )}
             </div>
 
@@ -383,7 +335,7 @@ export default function TrafficPage({
             暂无数据：流量采样每 30 秒运行一次，产生代理流量后这里会出现曲线
           </div>
         ) : (
-          <DailyChart series={chartSeries} />
+          <StackedBarChart series={chartSeries} />
         )}
       </div>
 
