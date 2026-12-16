@@ -16,13 +16,24 @@ import { encrypt } from "../src/lib/crypto";
 import { newId } from "../src/lib/auth";
 import { detectDrift } from "../src/lib/drift";
 import { stopAllLocal } from "../src/singbox/supervisor";
+import { singBoxBin } from "../src/singbox/binary";
 
 process.env.TOTORO_MASTER_KEY = "test-sync-key";
 process.env.TOTORO_DATA_DIR = "./.tmp-test-sync";
 process.env.TOTORO_ADMIN_PASSWORD = "admin123";
 process.env.TOTORO_CONFIG_DIR = "./.tmp-test-sync-configs";
 
-const hasSingbox = !!process.env.TOTORO_SINGBOX_BIN;
+// HYPE-114: must match the pipeline's actual resolution (singBoxBin also
+// falls back to tools/sing-box), not just the env var — otherwise machines
+// with a gitignored tools/sing-box install take the wrong branch here.
+const hasSingbox = (() => {
+  try {
+    singBoxBin();
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 let cookie = "";
 

@@ -1,0 +1,23 @@
+/**
+ * Shared chart color variables for the semantic token layer (HYPE-113 M1).
+ *
+ * Charts are inline SVG, so they read the same remapped Tailwind palette via
+ * CSS custom properties instead of hard-coded hex values: `var(--up)` stays
+ * emerald-400 in dark mode and emerald-600 in light mode, exactly like the
+ * `text-emerald-400` utility used everywhere else in the app.
+ */
+:root,
+.dark {
+  --chart-up: var(--color-emerald-400);
+  --chart-down: var(--color-sky-400);
+  --chart-grid: var(--color-zinc-800);
+  --chart-zero: var(--color-zinc-700);
+  --chart-legend: var(--color-zinc-400);
+  --chart-axis: var(--color-zinc-500);
+  --chart-cursor: var(--color-zinc-600);
+  /* sparkline ramp (chart tokens layer): keep 1 hue per metric */
+  --chart-cpu: var(--color-indigo-400);
+  --chart-mem: var(--color-emerald-400);
+  --chart-disk: var(--color-amber-400);
+  --chart-net: var(--color-sky-400);
+}
