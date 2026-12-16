@@ -18,7 +18,6 @@ import { localEgressStartInfo } from "../lib/local-egress-autostart";
 import { actorFrom, recordAudit } from "../lib/audit";
 import { clashGet } from "../lib/clash-client";
 import { ingestConnections, liveSnapshot } from "../lib/live";
-import { isLoopbackListenHost } from "../lib/local-egress-autostart";
 import type { ClashConnectionsReply } from "../lib/live";
 
 /**
@@ -162,21 +161,6 @@ export function localEgressRoutes() {
         action: "local-egress.update",
         target: "local-egress",
         detail: `链路目标不可用，出口降级为 direct：${chain.reason}`,
-        ip,
-      });
-    }
-    // HYPE-112 guardrail parity: a manual save that would expose an
-    // unauthenticated proxy beyond loopback must also warn (the auto-start
-    // path refuses it outright).
-    if (
-      !isLoopbackListenHost(next.listenHost) &&
-      !(next.auth.username || next.auth.password)
-    ) {
-      recordAudit({
-        actor,
-        action: "local-egress.update",
-        target: "local-egress",
-        detail: `警告：监听 ${next.listenHost}:${next.port} 为非回环地址且未设置认证，面板重启后将拒绝自动拉起（HYPE-112 护栏）`,
         ip,
       });
     }
