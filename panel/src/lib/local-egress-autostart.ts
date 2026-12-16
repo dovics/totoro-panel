@@ -129,6 +129,17 @@ export async function resumeLocalEgress(): Promise<void> {
   }
 }
 
+/** The egress-mixed listen host/port of the last applied config, if any. */
+function parseAppliedListen(configJson: unknown): { port: number | null; host: string | null } {
+  try {
+    const parsed = JSON.parse(String(configJson ?? ""));
+    const mixed = (parsed.inbounds ?? []).find((i: { tag?: string }) => i.tag === "egress-mixed");
+    return { port: mixed?.listen_port ?? null, host: mixed?.listen ?? null };
+  } catch {
+    return { port: null, host: null };
+  }
+}
+
 async function resumeInner(
   cfg: ReturnType<typeof getLocalEgress>,
   fail: (error: string) => Promise<void>,
@@ -146,8 +157,17 @@ async function resumeInner(
 
   // Port guard: when the panel process comes back the old listener is gone,
   // so a held port means a foreign process took it — sing-box would start
-  // and immediately die.
-  const conflict = await egressPortConflict(cfg, { running: statusLocal(LOCAL_SERVER_ID).running });
+  // and immediately die. Same exemption as the manual PUT route: when our
+  // own managed sing-box is already listening on exactly this address (a
+  // concurrent start won the race, or the instance survived), that is OUR
+  // listener, not a conflict.
+  const [stateRow] = getDb().select().from(configState).where(eq(configState.serverId, LOCAL_SERVER_ID)).all();
+  const appliedListen = parseAppliedListen(stateRow?.configJson);
+  const conflict = await egressPortConflict(cfg, {
+    running: statusLocal(LOCAL_SERVER_ID).running,
+    appliedPort: appliedListen.port,
+    appliedHost: appliedListen.host,
+  });
   if (conflict) {
     await fail(conflict);
     return;

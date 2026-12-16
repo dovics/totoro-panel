@@ -314,22 +314,26 @@ describe("local egress autostart (HYPE-112)", () => {
       chainInboundId: "inb-auto",
     });
     resetLocalEgressAutostart();
-    await resumeLocalEgress();
-    const sup = statusLocal("local");
-    expect(sup.running).toBe(true);
-    expect(sup.startedBy).toBe("auto");
-    const info = localEgressStartInfo();
-    expect(info.startedBy).toBe("auto");
-    expect(info.resumeError).toBeNull();
-    const [state] = getDb().select().from(configState).where(eq(configState.serverId, "local")).all();
-    expect(state?.status).toBe("ok");
-    expect(String(state?.configJson)).toContain("egress-mixed");
-    const audits = getDb().select().from(auditLogs).all();
-    expect(audits.some((a) => a.action === "local-egress.autostart" && a.detail?.includes("自动恢复"))).toBe(true);
-    const res = await api("GET", "/api/local-egress/status");
-    const body = (await res.json()) as { startedBy: string; resumeError: string | null };
-    expect(body.startedBy).toBe("auto");
-    expect(body.resumeError).toBeNull();
+    try {
+      await resumeLocalEgress();
+      const sup = statusLocal("local");
+      expect(sup.running).toBe(true);
+      expect(sup.startedBy).toBe("auto");
+      const info = localEgressStartInfo();
+      expect(info.startedBy).toBe("auto");
+      expect(info.resumeError).toBeNull();
+      const [state] = getDb().select().from(configState).where(eq(configState.serverId, "local")).all();
+      expect(state?.status).toBe("ok");
+      expect(String(state?.configJson)).toContain("egress-mixed");
+      const audits = getDb().select().from(auditLogs).all();
+      expect(audits.some((a) => a.action === "local-egress.autostart" && a.detail?.includes("自动恢复"))).toBe(true);
+      const res = await api("GET", "/api/local-egress/status");
+      const body = (await res.json()) as { startedBy: string; resumeError: string | null };
+      expect(body.startedBy).toBe("auto");
+      expect(body.resumeError).toBeNull();
+    } finally {
+      stopAllLocal();
+    }
   });
 
   test("resume honours a degraded chain (still starts, direct fallback)", async () => {
