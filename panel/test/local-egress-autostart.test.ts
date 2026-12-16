@@ -73,9 +73,14 @@ async function api(method: string, path: string, body?: unknown) {
   return res;
 }
 
-/** Seed one ssh server + enabled vless inbound + a member credential. */
+/** Seed one ssh server + enabled vless inbound + a member credential (idempotent). */
 function seedChainTarget() {
   const db = getDb();
+  // CI runs the binary-dependent suites with a real sing-box, so both the
+  // stub-binary and the happy-path tests execute seedChainTarget() in one
+  // process — the fixed ids make a second insert hit the PK constraint.
+  const seeded = db.select().from(servers).where(eq(servers.id, "srv-auto")).all();
+  if (seeded.length) return;
   db.insert(servers)
     .values({
       id: "srv-auto",
