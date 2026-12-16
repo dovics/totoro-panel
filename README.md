@@ -1,7 +1,7 @@
 # Totoro Panel
 
-A web control panel for a Singapore-based proxy setup — unified management for
-sing-box proxies: servers, inbounds, users, audit logs, and traffic stats.
+A self-hosted web control panel for managing outbound proxy servers (sing-box)
+— servers, inbounds, users, subscriptions, traffic stats and audit.
 
 ## Tech Stack
 

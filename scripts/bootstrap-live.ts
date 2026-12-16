@@ -1,7 +1,7 @@
 /**
  * One-shot live verification of the server bootstrap wizard (HYPE-94).
  *
- * Registers (or reuses) the `vultr-sg` SSH server in the dev database and
+ * Registers (or reuses) the `vultr` SSH server in the dev database and
  * drives it through the full wizard: default inbounds + default user +
  * install + remote deploy. Idempotent — safe to re-run; an already
  * bootstrapped server reports `alreadyBootstrapped` and keeps every
@@ -35,14 +35,14 @@ async function main() {
       .insert(servers)
       .values({
         id: newId(),
-        name: "vultr-sg",
+        name: "vultr",
         type: "ssh",
         host: HOST,
         port: 22,
         username: "root",
         authMode: "ssh-config",
         publicHost: HOST,
-        notes: "Singapore exit (bootstrap wizard live verification)",
+        notes: "Proxy exit (bootstrap wizard live verification)",
       })
       .returning();
     row = inserted[0];
