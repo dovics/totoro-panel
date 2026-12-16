@@ -413,7 +413,7 @@ function InboundReview(props: {
               })}
             </div>
           )}
-          {inb.users.length === 0 && <p className="text-xs text-amber-400">该入站没有用户，导入后在「用户」页绑定。</p>}
+          {inb.users.length === 0 && <p className="text-xs text-amber-400">该入站没有用户，导入后在「订阅」页的用户区块绑定。</p>}
         </div>
       )}
     </div>

@@ -399,7 +399,7 @@ export default function ServerNodesSection({ server }: { server: Server }) {
       </div>
 
       <div className="text-xs text-zinc-600">
-        用户与节点的关联在「用户」页编辑（勾选节点即授予该入站的凭证）；此处只读展示关联结果。
+        用户与节点的关联在「订阅」页的用户区块编辑（勾选节点即授予该入站的凭证）；此处只读展示关联结果。
       </div>
     </div>
   );

@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type SubFormat, type SubProfile, type SubRouteRule, type SubTokenRow } from "../api";
+import UsersSection from "./Users";
 
 /**
- * Subscription management (HYPE-89) + route profile editor (HYPE-95).
+ * 订阅页 (HYPE-113) — 用户与订阅同页管理。
  *
- * Two cards:
- *  1. 分流档案 — profile CRUD with an inline rule editor, presets and a
+ * 结构（自上而下）：
+ *  1. 用户 — 用户 CRUD + 凭证/分享链接（原「用户」页整体迁入）
+ *  2. 分流档案 — profile CRUD with an inline rule editor, presets and a
  *     sing-box preview rendered from the current rules
- *  2. 订阅 token — issue/rotate/revoke, QR, and per-token profile binding
+ *  3. 订阅 token — issue/rotate/revoke, QR, and per-token profile binding
+ *
+ * Hash: #/subs（规范地址）；旧地址 #/users、#/users/subs 由 App.tsx 重定向至此。
  */
 
 const MATCH_LABELS: Record<SubRouteRule["match"], string> = {
@@ -345,7 +349,8 @@ export default function SubsPage() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">订阅管理</h2>
+        <h2 className="text-lg font-semibold">订阅</h2>
+        <div className="text-sm text-zinc-500">用户凭证、订阅 Token 与分流档案同页管理（原「用户」页已并入）</div>
         <button className="btn-primary" onClick={openNewProfile}>
           ＋ 新建分流档案
         </button>
@@ -354,12 +359,17 @@ export default function SubsPage() {
       {error && <div className="card text-sm text-red-400">{error}</div>}
       {message && <div className="card text-sm text-emerald-400">{message}</div>}
 
+      {/* ---------- users (HYPE-113: 原独立「用户」页迁入) ---------- */}
+      <section id="users">
+        <UsersSection />
+      </section>
+
       {/* ---------- route profiles ---------- */}
       <div className="card space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="font-medium">分流档案</h3>
           <span className="text-xs text-zinc-500">
-            订阅的路由规则模板；未绑定的订阅使用带 ★ 的默认档案
+            订阅的路由规则模板；未绑定的订阅使用带「默认」标记的档案
           </span>
         </div>
         <div className="space-y-2">
@@ -367,7 +377,7 @@ export default function SubsPage() {
             <div key={p.id} className="rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium text-zinc-100">
-                  {p.name} {p.isDefault && <span title="默认档案">★</span>}
+                  {p.name} {p.isDefault && <span className="badge badge-gray ml-1" title="默认档案">默认</span>}
                   {p.builtin && <span className="badge badge-gray ml-1">内置</span>}
                 </span>
                 <span className="text-xs text-zinc-500">
@@ -507,7 +517,7 @@ export default function SubsPage() {
                     ))}
                   </select>
                   <button className="btn-ghost !px-2" title="上移" disabled={i === 0} onClick={() => moveRule(i, -1)}>
-                    ↑
+                    上移
                   </button>
                   <button
                     className="btn-ghost !px-2"
@@ -515,14 +525,14 @@ export default function SubsPage() {
                     disabled={i === pRules.length - 1}
                     onClick={() => moveRule(i, 1)}
                   >
-                    ↓
+                    下移
                   </button>
                   <button
                     className="btn-danger !px-2"
                     title="删除规则"
                     onClick={() => setPRules((prev) => prev.filter((_, j) => j !== i))}
                   >
-                    ✕
+                    删除
                   </button>
                 </div>
               ))}
@@ -570,9 +580,9 @@ export default function SubsPage() {
                 {t.hasLoopbackNodes && (
                   <span
                     className="badge badge-amber"
-                    title="该用户名下有节点属于出口为 127.0.0.1 的实例，订阅里会包含无法连接的死节点；请在「用户」页取消勾选这些入站，或在「服务器」页修改出口地址"
+                    title="该用户名下有节点属于出口为 127.0.0.1 的实例，订阅里会包含无法连接的死节点；请在上方「用户」区块取消勾选这些入站，或在「服务器」页修改出口地址"
                   >
-                    ⚠ 含 127.0.0.1 死节点
+                    含 127.0.0.1 死节点
                   </span>
                 )}
                 <span className="text-xs text-zinc-500">
@@ -588,7 +598,7 @@ export default function SubsPage() {
                     {profiles.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
-                        {p.isDefault ? " ★" : ""}
+                        {p.isDefault ? "（默认）" : ""}
                       </option>
                     ))}
                   </select>

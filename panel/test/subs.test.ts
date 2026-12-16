@@ -4,9 +4,9 @@ import { getDb } from "../src/db";
 import { users, userInbound, inbounds, servers, subTokens, subAccessLogs } from "../src/db/schema";
 import { eq } from "drizzle-orm";
 import { resetDb } from "./helpers";
-import { buildPayload, sniffFormat, qrPayloadFor, singboxImportLinkFor } from "../src/routes/subs";
+import { buildPayload, sniffFormat, qrPayloadFor, singboxImportLinkFor, subUrlFor } from "../src/routes/subs";
 import type { SubPayload } from "../src/sub/formats";
-import { renderClash, renderSingbox, renderV2ray, subUserInfo } from "../src/sub/formats";
+import { renderClash, renderSingbox, renderV2ray, subUserInfo, subBaseOrigin } from "../src/sub/formats";
 import { encrypt } from "../src/lib/crypto";
 
 process.env.TOTORO_MASTER_KEY = "test-sub-key";
@@ -24,6 +24,13 @@ const restoreStatsMode = () => {
 };
 process.on("exit", restoreStatsMode);
 afterAll(restoreStatsMode);
+
+// HYPE-114: TOTORO_PUBLIC_URL must not leak into other suites — every test
+// that touches it restores the original value (bun test runs in ONE process).
+const savedPublicUrl = process.env.TOTORO_PUBLIC_URL;
+afterAll(() => {
+  process.env.TOTORO_PUBLIC_URL = savedPublicUrl;
+});
 
 let cookie = "";
 
@@ -371,9 +378,86 @@ describe("subscription token management", () => {
     expect(res.status).toBe(401);
     cookie = saved;
   });
+
+  // HYPE-114: X-Forwarded-Proto flows through the real endpoints — the
+  // scenario is OPERATIONS.md's tailscale-serve / nginx TLS reverse proxy:
+  // the panel speaks plain HTTP but must hand out https subscription links.
+  test("issue + list honor X-Forwarded-Proto https behind a TLS proxy", async () => {
+    const saved = cookie;
+    // isolated user so this test owns its token row
+    const created = await api("POST", "/api/users", { username: "hype114" });
+    expect(created.status).toBe(201);
+    const { id: u114 } = (await created.json()) as { id: string };
+    cookie = saved;
+
+    const issue = await app.request("http://localhost:5800/api/subs", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie, "x-forwarded-proto": "https" },
+      body: JSON.stringify({ userId: u114 }),
+    });
+    expect(issue.status).toBe(201);
+    const { subUrl, token } = (await issue.json()) as { subUrl: string; token: { id: string } };
+    expect(subUrl.startsWith("https://localhost:5800/sub/totoro_sub_")).toBe(true);
+
+    // list re-derivation uses the same protocol signal
+    const list = await app.request("http://localhost:5800/api/subs", {
+      headers: { cookie, "x-forwarded-proto": "https" },
+    });
+    const body = (await list.json()) as { tokens: Array<{ id: string; subUrl: string | null }> };
+    expect(body.tokens.find((t) => t.id === token.id)?.subUrl).toBe(subUrl);
+
+    // without the header the same endpoint stays legacy http
+    const plain = await api("GET", "/api/subs");
+    const body2 = (await plain.json()) as { tokens: Array<{ id: string; subUrl: string | null }> };
+    expect(body2.tokens.find((t) => t.id === token.id)?.subUrl?.startsWith("http://localhost:5800/sub/")).toBe(true);
+
+    await api("DELETE", `/api/subs/${token.id}`);
+  });
 });
 
 describe("subscription formats unit", () => {
+  // HYPE-114: subscription link protocol resolution
+  describe("subBaseOrigin protocol", () => {
+    test("TOTORO_PUBLIC_URL scheme is preserved verbatim (https and http)", () => {
+      process.env.TOTORO_PUBLIC_URL = "https://sub.example.com";
+      expect(subBaseOrigin("localhost:5800")).toBe("https://sub.example.com");
+      process.env.TOTORO_PUBLIC_URL = "http://10.0.0.5:5800";
+      expect(subBaseOrigin("localhost:5800")).toBe("http://10.0.0.5:5800");
+      // trailing slashes are trimmed, scheme kept
+      process.env.TOTORO_PUBLIC_URL = "https://sub.example.com/";
+      expect(subBaseOrigin("localhost:5800")).toBe("https://sub.example.com");
+      // scheme-less value keeps the legacy default (http)
+      process.env.TOTORO_PUBLIC_URL = "sub.example.com";
+      expect(subBaseOrigin("localhost:5800")).toBe("http://sub.example.com");
+      // X-Forwarded-Proto never overrides an explicit TOTORO_PUBLIC_URL
+      process.env.TOTORO_PUBLIC_URL = "http://sub.example.com";
+      expect(subBaseOrigin("h", "https")).toBe("http://sub.example.com");
+    });
+
+    test("no TOTORO_PUBLIC_URL: X-Forwarded-Proto https yields https links", () => {
+      delete process.env.TOTORO_PUBLIC_URL;
+      expect(subBaseOrigin("panel.lan:5800", "https")).toBe("https://panel.lan:5800");
+      // proxy chains forward comma lists — first entry wins
+      expect(subBaseOrigin("panel.lan:5800", "https, http")).toBe("https://panel.lan:5800");
+      // case-insensitive
+      expect(subBaseOrigin("panel.lan:5800", "HTTPS")).toBe("https://panel.lan:5800");
+    });
+
+    test("no TOTORO_PUBLIC_URL and no https signal: legacy http behavior", () => {
+      delete process.env.TOTORO_PUBLIC_URL;
+      expect(subBaseOrigin("panel.lan:5800", "http")).toBe("http://panel.lan:5800");
+      expect(subBaseOrigin("panel.lan:5800", null)).toBe("http://panel.lan:5800");
+      expect(subBaseOrigin(undefined)).toBe("http://127.0.0.1:5800");
+      // garbage proto values fall back to http, never throw
+      expect(subBaseOrigin("h", "ftp")).toBe("http://h");
+    });
+
+    test("subUrlFor joins the origin verbatim", () => {
+      expect(subUrlFor("https://sub.example.com", "totoro_sub_x")).toBe("https://sub.example.com/sub/totoro_sub_x");
+      expect(subUrlFor("http://h", "totoro_sub_x", "clash")).toBe("http://h/sub/totoro_sub_x?target=clash");
+    });
+  });
+
   const inbound = {
     id: "i1",
     serverId: "local",

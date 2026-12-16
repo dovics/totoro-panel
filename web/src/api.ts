@@ -813,7 +813,7 @@ export const api = {
   // subscription tokens (HYPE-89 + HYPE-95 profile binding)
   subTokens: () =>
     req<{
-      baseHost: string;
+      baseOrigin: string;
       tokens: SubTokenRow[];
     }>("GET", "/api/subs"),
   issueSubToken: (userId: string, profileId?: string | null) =>

@@ -4,20 +4,15 @@ import RemoteServerPage from "./RemoteServer";
 import ServerNodesSection from "./ServerNodes";
 
 /**
- * Detail route for a single SSH server (#/servers/:id). HYPE-110: the node
- * inventory moved here from the former top-level 节点 page — the detail page
- * now has two tabs:
- *   #/servers/:id         概览与部署 (status / metrics / import / deploy)
- *   #/servers/:id/nodes   节点 (inbound CRUD scoped to this server)
+ * Detail route for a single SSH server (#/servers/:id). HYPE-113: overview
+ * and nodes are stacked in one page — no tabs; the former #/servers/:id/nodes
+ * hash also lands here and simply shows the same combined view.
+ *
+ * Sections:
+ *  1. 概览与部署 (status / metrics / import / deploy)
+ *  2. 节点 (inbound CRUD scoped to this server, with drift + membership)
  */
-export type ServerDetailTab = "overview" | "nodes";
-
-const TABS: { key: ServerDetailTab; label: string }[] = [
-  { key: "overview", label: "概览与部署" },
-  { key: "nodes", label: "节点" },
-];
-
-export default function ServerDetail({ serverId, tab = "overview" }: { serverId: string; tab?: ServerDetailTab }) {
+export default function ServerDetail({ serverId }: { serverId: string }) {
   const [server, setServer] = useState<Server | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -44,10 +39,6 @@ export default function ServerDetail({ serverId, tab = "overview" }: { serverId:
     };
   }, [serverId]);
 
-  const switchTab = (t: ServerDetailTab) => {
-    location.hash = t === "nodes" ? `#/servers/${encodeURIComponent(serverId)}/nodes` : `#/servers/${encodeURIComponent(serverId)}`;
-  };
-
   return (
     <div className="space-y-4">
       <a href="#/servers" className="inline-block text-sm text-zinc-400 hover:text-zinc-200">
@@ -57,26 +48,13 @@ export default function ServerDetail({ serverId, tab = "overview" }: { serverId:
       {!error && loading && <div className="card text-zinc-500">加载中…</div>}
       {server && (
         <>
-          <div className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-900/60 p-1">
-            {TABS.map((t) => (
-              <button
-                key={t.key}
-                onClick={() => switchTab(t.key)}
-                className={`rounded-md px-3 py-1.5 text-sm ${
-                  tab === t.key
-                    ? "bg-indigo-600/30 text-indigo-200"
-                    : "text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-          {tab === "nodes" ? (
-            <ServerNodesSection key={server.id} server={server} />
-          ) : (
+          <section id="overview">
+            <h2 className="mb-3 text-lg font-semibold">概览与部署 — {server.name}</h2>
             <RemoteServerPage key={server.id} server={server} />
-          )}
+          </section>
+          <section id="nodes" className="pt-2">
+            <ServerNodesSection key={server.id} server={server} />
+          </section>
         </>
       )}
     </div>
