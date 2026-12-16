@@ -174,7 +174,7 @@ export default function EgressPage() {
             </label>
             <span className="text-xs text-zinc-600">重启后面板自动恢复出口代理（HYPE-112）</span>
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
             <div>
               <label className="label">监听地址</label>
               <input className="input" value={listenHost} disabled={formLocked} onChange={(e) => setListenHost(e.target.value)} placeholder="127.0.0.1" />

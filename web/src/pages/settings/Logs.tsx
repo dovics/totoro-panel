@@ -215,8 +215,8 @@ export default function LogsSection({ servers }: { servers: { id: string; name: 
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2">
-          <select className="input w-52" value={activeId} onChange={(e) => setServerId(e.target.value)}>
+        <div className="flex flex-wrap items-center gap-2">
+          <select className="input w-full sm:w-52" value={activeId} onChange={(e) => setServerId(e.target.value)}>
             {withLocal.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -224,7 +224,7 @@ export default function LogsSection({ servers }: { servers: { id: string; name: 
             ))}
           </select>
           <select
-            className="input w-28"
+            className="input w-full sm:w-28"
             value={collector?.level ?? "info"}
             onChange={(e) => void setLevel(e.target.value)}
             title="sing-box 日志级别（保存后自动重新应用配置）"
@@ -253,7 +253,7 @@ export default function LogsSection({ servers }: { servers: { id: string; name: 
           <span className="label">级别</span>
           <div className="flex gap-2 pt-1.5">
             {LEVELS.map((l) => (
-              <label key={l} className="flex items-center gap-1 text-xs text-zinc-400">
+              <label key={l} className="flex min-h-10 items-center gap-1.5 px-1 text-xs text-zinc-400">
                 <input
                   type="checkbox"
                   checked={levels.includes(l)}
@@ -268,11 +268,11 @@ export default function LogsSection({ servers }: { servers: { id: string; name: 
         </div>
         <div>
           <span className="label">开始时间</span>
-          <input className="input w-44" type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <input className="input w-full sm:w-44" type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />
         </div>
         <div>
           <span className="label">结束时间</span>
-          <input className="input w-44" type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />
+          <input className="input w-full sm:w-44" type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />
         </div>
         <div className="min-w-48 flex-1">
           <span className="label">关键字</span>

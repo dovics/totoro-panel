@@ -371,7 +371,7 @@ function InboundReview(props: {
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="text-zinc-500">标签</span>
             <input
-              className="input w-44 py-1 text-xs"
+              className="input w-full sm:w-44 py-1 text-xs"
               value={tagValue}
               onChange={(e) => setTagRenames({ ...tagRenames, [inb.tag]: e.target.value })}
             />

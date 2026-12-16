@@ -133,7 +133,7 @@ export default function SettingsPage({
           <a
             key={t.key}
             href={`#/settings/${t.key}`}
-            className={`rounded-t-lg border-b-2 px-4 py-2 text-sm ${
+            className={`inline-flex min-h-10 items-center rounded-t-lg border-b-2 px-4 text-sm ${
               tab === t.key
                 ? "border-indigo-500 bg-zinc-900/60 text-indigo-300"
                 : "border-transparent text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
@@ -223,7 +223,7 @@ function AppearanceCard() {
             type="button"
             onClick={() => setChoice(o.key)}
             aria-pressed={choice === o.key}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
+            className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
               choice === o.key
                 ? "border-indigo-500 bg-indigo-600/20 text-indigo-300"
                 : "border-zinc-700 text-zinc-300 hover:bg-zinc-800"

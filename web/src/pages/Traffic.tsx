@@ -86,13 +86,18 @@ function UserDrawer({ userId, onClose, onChanged }: { userId: string; onClose: (
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/50"
+      onClick={onClose}
+    >
       <div
-        className="h-full w-full max-w-xl overflow-y-auto border-l border-zinc-800 bg-zinc-950 p-6"
+        /* HYPE-115 M3-3: right-side drawer on ≥ sm; full-screen sheet on
+            phones so the user detail remains readable at 375px. */
+        className="h-full w-full max-w-xl overflow-y-auto border-l border-zinc-800 bg-zinc-950 p-6 max-sm:max-w-none max-sm:border-l-0 max-sm:p-4"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-lg font-semibold">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="min-w-0 truncate text-lg font-semibold">
             用户流量：{bundle?.user.username ?? "…"}
           </h3>
           <button className="btn-ghost" onClick={onClose}>关闭</button>
@@ -269,7 +274,7 @@ export default function TrafficPage({
       {!embedded && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-semibold">流量统计</h2>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <select className="input w-auto" value={days} onChange={(e) => setDays(Number(e.target.value))}>
               <option value={7}>近 7 天</option>
               <option value={30}>近 30 天</option>
@@ -339,9 +344,10 @@ export default function TrafficPage({
         )}
       </div>
 
-      {/* per-user table */}
+      {/* per-user table: card view on < md (mid-frequency list, HYPE-115 M3-3),
+          full table from md up */}
       <div className="card overflow-x-auto">
-        <table className="w-full min-w-[720px] text-sm">
+        <table className="hidden w-full min-w-[720px] text-sm md:table">
           <thead>
             <tr className="text-left text-xs text-zinc-500">
               <th className="py-2 pr-3">用户</th>
@@ -387,6 +393,40 @@ export default function TrafficPage({
             ))}
           </tbody>
         </table>
+        {/* mobile card view of the same rows */}
+        <div className="space-y-3 md:hidden">
+          {rows.length === 0 && (
+            <div className="py-6 text-center text-sm text-zinc-500">暂无用户</div>
+          )}
+          {rows.map((r) => (
+            <div key={r.id} className="rounded-lg border border-zinc-800 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-zinc-100">{r.username}</span>
+                {r.enabled ? (
+                  r.expired ? <span className="badge-red">已到期</span> : <span className="badge-green">正常</span>
+                ) : (
+                  <span className="badge-gray">已禁用</span>
+                )}
+                {r.exceeded && <span className="badge-red">超限</span>}
+                <span className="ml-auto text-xs text-zinc-500">{users_reset_label[r.quotaReset] ?? r.quotaReset}</span>
+              </div>
+              <div className="mt-2">
+                <QuotaBar row={r} />
+              </div>
+              <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono text-xs">
+                <span className="text-emerald-400">↑{fmtBytes(r.upBytes)}</span>
+                <span className="text-sky-400">↓{fmtBytes(r.downBytes)}</span>
+                <span className="text-zinc-500">近 30 天 {fmtBytes(r.recentBytes)}</span>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button className="btn-ghost" onClick={() => setFocusUser(r.id)}>流量详情</button>
+                {!r.enabled && (
+                  <button className="btn-primary" onClick={() => unblockRow(r)}>解除禁用</button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
 
       <div className="text-xs text-zinc-600">

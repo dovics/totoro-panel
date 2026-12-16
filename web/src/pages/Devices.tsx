@@ -153,14 +153,20 @@ export default function DevicesPage({ servers }: { servers: { id: string; name: 
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <h1 className="text-lg font-semibold">设备台账</h1>
-          <span className="badge-gray">{devices.length} 台设备</span>
-          <span className="badge-green">{online} 在线</span>
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-lg font-semibold">设备台账</h1>
+            <span className="badge-gray">{devices.length} 台设备</span>
+            <span className="badge-green">{online} 在线</span>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <select className="input w-52" value={activeId} onChange={(e) => setServerId(e.target.value)}>
+        <div className="flex flex-wrap gap-2">
+          <select
+            className="input w-full sm:w-52"
+            value={activeId}
+            onChange={(e) => setServerId(e.target.value)}
+          >
             {sshServers.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -168,7 +174,7 @@ export default function DevicesPage({ servers }: { servers: { id: string; name: 
             ))}
           </select>
           <input
-            className="input w-56"
+            className="input w-full sm:w-56"
             placeholder="搜索 IP / 备注名…"
             value={q}
             onChange={(e) => setQ(e.target.value)}

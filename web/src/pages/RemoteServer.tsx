@@ -60,7 +60,7 @@ function MetricsCard({ serverId }: { serverId: string }) {
     <div className="card">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-medium text-zinc-300">服务器资源（SSH /proc 采样，每分钟）</h3>
-        <select className="input w-auto" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+        <select className="input w-full sm:w-auto" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
           <option value={6}>近 6 小时</option>
           <option value={24}>近 24 小时</option>
           <option value={72}>近 3 天</option>
@@ -271,7 +271,7 @@ export default function RemoteServerPage({ server }: { server: Server }) {
               </p>
             )}
           </div>
-          <div className="flex shrink-0 flex-wrap gap-2">
+          <div className="flex w-full flex-wrap gap-2 sm:w-auto">
             {tunnel ? (
               <button className="btn-ghost" onClick={doTunnelStop} disabled={busy !== ""}>
                 关闭监控隧道

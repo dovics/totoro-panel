@@ -41,7 +41,7 @@ export default function ServerDetail({ serverId }: { serverId: string }) {
 
   return (
     <div className="space-y-4">
-      <a href="#/servers" className="inline-block text-sm text-zinc-400 hover:text-zinc-200">
+      <a href="#/servers" className="inline-flex min-h-10 items-center text-sm text-zinc-400 hover:text-zinc-200">
         ← 返回服务器列表
       </a>
       {error && <div className="card text-sm text-red-400">{error}</div>}

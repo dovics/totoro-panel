@@ -165,7 +165,7 @@ export default function ServerNodesSection({ server }: { server: Server }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">节点（入站）— {server.name}</h2>
           <p className="text-sm text-zinc-500">
@@ -332,7 +332,9 @@ export default function ServerNodesSection({ server }: { server: Server }) {
       )}
 
       <div className="card overflow-x-auto p-0">
-        <table className="w-full text-sm">
+        {/* HYPE-115 M3-3: nodes are edited rarely — table from md up, card list
+            below (the action buttons need real tap targets on phones). */}
+        <table className="hidden w-full text-sm md:table">
           <thead>
             <tr className="border-b border-zinc-800 text-left text-xs text-zinc-500">
               <th className="px-4 py-3">标签</th>
@@ -379,7 +381,7 @@ export default function ServerNodesSection({ server }: { server: Server }) {
                     {linkedUsers.length === 0 ? "—" : linkedUsers.join("、")}
                   </td>
                   <td className="px-4 py-3">
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       <button className="btn-ghost" onClick={() => toggle(inb)}>
                         {inb.enabled ? "停用" : "启用"}
                       </button>
@@ -396,6 +398,53 @@ export default function ServerNodesSection({ server }: { server: Server }) {
             })}
           </tbody>
         </table>
+
+        {/* mobile card view of the same inbounds */}
+        <div className="space-y-3 p-3 md:hidden">
+          {inbounds.length === 0 && (
+            <div className="py-6 text-center text-sm text-zinc-500">
+              该服务器还没有入站，点击右上角「新建入站」创建
+            </div>
+          )}
+          {inbounds.map((inb) => {
+            const linkedUsers = usersByInbound.get(inb.id) ?? [];
+            return (
+              <div key={inb.id} className="rounded-lg border border-zinc-800 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-zinc-200">{inb.tag}</span>
+                  <span className="font-mono text-xs text-zinc-500">:{inb.listenPort}</span>
+                  <span className={inb.enabled ? "badge-green" : "badge-gray"}>
+                    {inb.enabled ? "启用" : "停用"}
+                  </span>
+                  {driftedTags.has(inb.tag) ? (
+                    <span className="badge-amber" title="凭证在最近一次成功下发后又被修改">
+                      待重下发
+                    </span>
+                  ) : (
+                    <span className="badge-gray">已同步</span>
+                  )}
+                  <span className="ml-auto text-xs text-zinc-500">
+                    {inb.type === "vless" ? "VLESS+Reality" : "Hysteria2"}
+                  </span>
+                </div>
+                <div className="mt-2 text-xs text-zinc-400">
+                  用户关联：{linkedUsers.length === 0 ? "—" : linkedUsers.join("、")}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button className="btn-ghost" onClick={() => toggle(inb)}>
+                    {inb.enabled ? "停用" : "启用"}
+                  </button>
+                  <button className="btn-ghost" onClick={() => openEdit(inb)}>
+                    编辑
+                  </button>
+                  <button className="btn-danger" onClick={() => remove(inb)}>
+                    删除
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       <div className="text-xs text-zinc-600">

@@ -41,6 +41,14 @@ export function applyThemeClass(theme: ResolvedTheme): void {
   root.classList.toggle("dark", theme === "dark");
 }
 
+/** Same-tab subscribers: HYPE-115 M3-1 top-bar switcher mirrors Settings edits. */
+type ThemeListener = () => void;
+const themeListeners = new Set<ThemeListener>();
+
+function notifyThemeListeners(): void {
+  for (const l of themeListeners) l();
+}
+
 export function useTheme(): {
   choice: ThemeChoice;
   resolved: ResolvedTheme;
@@ -50,6 +58,18 @@ export function useTheme(): {
 } {
   const [choice, setChoiceState] = useState<ThemeChoice>(readStoredTheme);
   const [resolved, setResolved] = useState<ResolvedTheme>(() => resolveTheme(readStoredTheme()));
+
+  // Same-tab sync: another surface (Settings card, top bar) changed the theme.
+  useEffect(() => {
+    const l: ThemeListener = () => {
+      setChoiceState(readStoredTheme());
+      setResolved(resolveTheme(readStoredTheme()));
+    };
+    themeListeners.add(l);
+    return () => {
+      themeListeners.delete(l);
+    };
+  }, []);
 
   // React to OS-level flips while in 跟随系统 mode.
   useEffect(() => {
@@ -90,6 +110,7 @@ export function useTheme(): {
     const r = resolveTheme(c);
     setResolved(r);
     applyThemeClass(r);
+    notifyThemeListeners();
   }, []);
 
   const cycle = useCallback(() => {

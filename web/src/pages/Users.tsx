@@ -161,7 +161,7 @@ export default function UsersSection() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">用户</h2>
         <button
           className="btn-primary"
@@ -327,7 +327,7 @@ export default function UsersSection() {
                 {u.quotaReset !== "none" && `（${u.quotaReset === "daily" ? "每日" : "每月"}重置）`}
               </span>
               {u.note && <span className="text-xs text-zinc-500">备注：{u.note}</span>}
-              <div className="ml-auto flex gap-2">
+              <div className="ml-auto flex flex-wrap gap-2">
                 <button className="btn-ghost" onClick={() => openEdit(u)}>
                   编辑
                 </button>

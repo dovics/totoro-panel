@@ -84,7 +84,7 @@ export default function AuditSection() {
       <form className="card flex flex-wrap items-end gap-3" onSubmit={submit}>
         <div>
           <label className="label">操作类型</label>
-          <select className="input w-40" value={action} onChange={(e) => setAction(e.target.value)}>
+          <select className="input w-full sm:w-40" value={action} onChange={(e) => setAction(e.target.value)}>
             <option value="">全部</option>
             <option value="auth.">登录/认证</option>
             <option value="server.">服务器</option>
@@ -96,11 +96,11 @@ export default function AuditSection() {
         </div>
         <div>
           <label className="label">开始时间</label>
-          <input className="input w-44" type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <input className="input w-full sm:w-44" type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />
         </div>
         <div>
           <label className="label">结束时间</label>
-          <input className="input w-44" type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />
+          <input className="input w-full sm:w-44" type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />
         </div>
         <div className="min-w-48 flex-1">
           <label className="label">关键字（对象/详情/操作者）</label>

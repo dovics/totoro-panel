@@ -348,9 +348,9 @@ export default function SubsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">订阅</h2>
-        <div className="text-sm text-zinc-500">用户凭证、订阅 Token 与分流档案同页管理（原「用户」页已并入）</div>
+        <div className="hidden text-sm text-zinc-500 sm:block">用户凭证、订阅 Token 与分流档案同页管理（原「用户」页已并入）</div>
         <button className="btn-primary" onClick={openNewProfile}>
           ＋ 新建分流档案
         </button>
@@ -475,65 +475,69 @@ export default function SubsPage() {
                 <div className="text-xs text-zinc-500">无规则 — 所有流量走兜底出站（私有 IP 仍直连）</div>
               )}
               {pRules.map((rule, i) => (
-                <div key={i} className="flex flex-wrap items-center gap-2">
-                  <span className="w-5 text-center text-xs text-zinc-500">{i + 1}</span>
-                  <select
-                    className="input !w-36"
-                    value={rule.match}
-                    onChange={(e) =>
-                      setPRules((prev) =>
-                        prev.map((r, j) => (j === i ? { ...r, match: e.target.value as DraftRule["match"] } : r)),
-                      )
-                    }
-                  >
-                    {(Object.keys(MATCH_LABELS) as DraftRule["match"][]).map((m) => (
-                      <option key={m} value={m}>
-                        {MATCH_LABELS[m]}（{m}）
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    className="input !w-64 flex-1"
-                    value={rule.value}
-                    placeholder={rule.match === "ip_cidr" ? "10.0.0.0/8" : rule.match === "geosite" ? "cn" : ".cn"}
-                    onChange={(e) =>
-                      setPRules((prev) => prev.map((r, j) => (j === i ? { ...r, value: e.target.value } : r)))
-                    }
-                  />
-                  <span className="text-xs text-zinc-500">→</span>
-                  <select
-                    className="input !w-36"
-                    value={rule.outbound}
-                    onChange={(e) =>
-                      setPRules((prev) =>
-                        prev.map((r, j) => (j === i ? { ...r, outbound: e.target.value as DraftRule["outbound"] } : r)),
-                      )
-                    }
-                  >
-                    {(Object.keys(OUTBOUND_LABELS) as DraftRule["outbound"][]).map((o) => (
-                      <option key={o} value={o}>
-                        {OUTBOUND_LABELS[o]}
-                      </option>
-                    ))}
-                  </select>
-                  <button className="btn-ghost !px-2" title="上移" disabled={i === 0} onClick={() => moveRule(i, -1)}>
-                    上移
-                  </button>
-                  <button
-                    className="btn-ghost !px-2"
-                    title="下移"
-                    disabled={i === pRules.length - 1}
-                    onClick={() => moveRule(i, 1)}
-                  >
-                    下移
-                  </button>
-                  <button
-                    className="btn-danger !px-2"
-                    title="删除规则"
-                    onClick={() => setPRules((prev) => prev.filter((_, j) => j !== i))}
-                  >
-                    删除
-                  </button>
+                <div key={i} className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800/60 p-2">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                    <span className="w-5 shrink-0 text-center text-xs text-zinc-500">{i + 1}</span>
+                    <select
+                      className="input !w-full sm:!w-36"
+                      value={rule.match}
+                      onChange={(e) =>
+                        setPRules((prev) =>
+                          prev.map((r, j) => (j === i ? { ...r, match: e.target.value as DraftRule["match"] } : r)),
+                        )
+                      }
+                    >
+                      {(Object.keys(MATCH_LABELS) as DraftRule["match"][]).map((m) => (
+                        <option key={m} value={m}>
+                          {MATCH_LABELS[m]}（{m}）
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      className="input !w-full min-w-40 flex-1 sm:!w-64"
+                      value={rule.value}
+                      placeholder={rule.match === "ip_cidr" ? "10.0.0.0/8" : rule.match === "geosite" ? "cn" : ".cn"}
+                      onChange={(e) =>
+                        setPRules((prev) => prev.map((r, j) => (j === i ? { ...r, value: e.target.value } : r)))
+                      }
+                    />
+                    <span className="hidden text-xs text-zinc-500 sm:inline">→</span>
+                    <select
+                      className="input !w-full sm:!w-36"
+                      value={rule.outbound}
+                      onChange={(e) =>
+                        setPRules((prev) =>
+                          prev.map((r, j) => (j === i ? { ...r, outbound: e.target.value as DraftRule["outbound"] } : r)),
+                        )
+                      }
+                    >
+                      {(Object.keys(OUTBOUND_LABELS) as DraftRule["outbound"][]).map((o) => (
+                        <option key={o} value={o}>
+                          {OUTBOUND_LABELS[o]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button className="btn-ghost !px-2" title="上移" disabled={i === 0} onClick={() => moveRule(i, -1)}>
+                      上移
+                    </button>
+                    <button
+                      className="btn-ghost !px-2"
+                      title="下移"
+                      disabled={i === pRules.length - 1}
+                      onClick={() => moveRule(i, 1)}
+                    >
+                      下移
+                    </button>
+                    <button
+                      className="btn-danger !px-2"
+                      title="删除规则"
+                      onClick={() => setPRules((prev) => prev.filter((_, j) => j !== i))}
+                    >
+                      删除
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -588,10 +592,10 @@ export default function SubsPage() {
                 <span className="text-xs text-zinc-500">
                   {t.accessCount} 次拉取{t.lastAccessAt ? ` · 最近 ${t.lastAccessAt.replace("T", " ").slice(0, 16)}` : ""}
                 </span>
-                <label className="ml-auto flex items-center gap-1.5 text-xs text-zinc-400">
+                <label className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
                   使用档案
                   <select
-                    className="input !w-40 !py-1"
+                    className="input !w-full sm:!w-40"
                     value={t.profileId ?? ""}
                     onChange={(e) => bindProfile(t, e.target.value || null)}
                   >
@@ -605,10 +609,10 @@ export default function SubsPage() {
                 </label>
                 <div className="flex gap-2">
                   {t.subUrl && (
-                    <label className="flex items-center gap-1 text-xs text-zinc-400">
+                    <label className="flex flex-wrap items-center gap-1 text-xs text-zinc-400">
                       复制
                       <select
-                        className="input !w-28 !py-1"
+                        className="input !w-full sm:!w-28"
                         value=""
                         onChange={(e) => {
                           const target = e.target.value as SubFormat;
@@ -658,13 +662,17 @@ export default function SubsPage() {
       {/* ---------- QR modal ---------- */}
       {qrTokenId && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 max-sm:items-end"
           onClick={() => {
             setQrTokenId(null);
             setQrUrl("");
           }}
         >
-          <div className="card space-y-3 text-center" onClick={(e) => e.stopPropagation()}>
+          {/* HYPE-115 M3-3: bottom sheet on phones, centered modal from sm up. */}
+          <div
+            className="card space-y-3 text-center max-sm:w-full max-sm:rounded-b-none"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="font-medium">扫码导入订阅</div>
             {(() => {
               const t = tokens.find((x) => x.id === qrTokenId);

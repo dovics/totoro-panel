@@ -252,7 +252,7 @@ function BootstrapWizard({
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/60 p-4">
-      <div className="card w-full max-w-lg space-y-4">
+      <div className="card max-h-[calc(100vh-2rem)] w-full max-w-lg space-y-4 overflow-y-auto">
         <div>
           <h2 className="text-base font-semibold">接入向导 — {server.name}</h2>
           <p className="mt-1 text-sm text-zinc-500">
@@ -505,7 +505,7 @@ export default function ServersPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold">服务器</h1>
           <p className="text-sm text-zinc-500">
@@ -577,7 +577,7 @@ export default function ServersPage() {
                     </pre>
                   )}
                 </div>
-                <div className="flex shrink-0 gap-2">
+                <div className="flex w-full flex-wrap gap-2 sm:w-auto">
                   {s.type === "ssh" && (
                     <a className="btn-ghost" href={`#/servers/${encodeURIComponent(s.id)}`}>
                       详情
@@ -615,9 +615,9 @@ export default function ServersPage() {
       )}
 
       {showForm && (
-        <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/60 p-4" onClick={() => setShowForm(false)}>
+        <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/60 p-4 max-sm:items-start max-sm:p-0" onClick={() => setShowForm(false)}>
           <form
-            className="card w-full max-w-lg space-y-4"
+            className="card w-full max-w-lg space-y-4 max-sm:max-h-screen max-sm:max-w-none max-sm:overflow-y-auto max-sm:rounded-none max-sm:border-0 max-sm:p-4"
             onClick={(e) => e.stopPropagation()}
             onSubmit={submit}
           >

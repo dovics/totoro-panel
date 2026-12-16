@@ -171,30 +171,17 @@ export default function LiveConnectionsPage({
   return (
     <div className="space-y-4">
       {!embedded && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <h1 className="text-lg font-semibold">实时连接</h1>
-            {badge && <span className={badge.cls}>{badge.label}</span>}
-            {tunnel?.lastError && (
-              <span className="truncate text-xs text-red-400" title={tunnel.lastError}>
-                {tunnel.lastError}
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            <select className="input w-52" value={activeId} onChange={(e) => setServerId(e.target.value)}>
-              {sshServers.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-            <input
-              className="input w-56"
-              placeholder="过滤 IP / 域名 / 节点…"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
+              <h1 className="text-lg font-semibold">实时连接</h1>
+              {badge && <span className={badge.cls}>{badge.label}</span>}
+              {tunnel?.lastError && (
+                <span className="max-w-full truncate text-xs text-red-400" title={tunnel.lastError}>
+                  {tunnel.lastError}
+                </span>
+              )}
+            </div>
             <button
               className="btn-ghost"
               onClick={() => activeId && void ensure(activeId)}
@@ -203,18 +190,37 @@ export default function LiveConnectionsPage({
               重连隧道
             </button>
           </div>
+          <div className="flex flex-wrap gap-2">
+            <select
+              className="input w-full sm:w-52"
+              value={activeId}
+              onChange={(e) => setServerId(e.target.value)}
+            >
+              {sshServers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <input
+              className="input w-full sm:w-56"
+              placeholder="过滤 IP / 域名 / 节点…"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          </div>
         </div>
       )}
       {embedded && (
         <div className="flex flex-wrap items-center gap-3">
           {badge && <span className={badge.cls}>{badge.label}</span>}
           {tunnel?.lastError && (
-            <span className="truncate text-xs text-red-400" title={tunnel.lastError}>
+            <span className="max-w-full truncate text-xs text-red-400" title={tunnel.lastError}>
               {tunnel.lastError}
             </span>
           )}
           <input
-            className="input w-56"
+            className="input w-full sm:w-56"
             placeholder="过滤 IP / 域名 / 节点…"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
@@ -263,18 +269,21 @@ export default function LiveConnectionsPage({
       {snapshot && (
         <div className="card overflow-x-auto">
           <table className="w-full text-left text-xs">
+            {/* HYPE-115 M3-3: high-frequency live table keeps the full column
+                set under horizontal scroll on small screens; the source column
+                stays sticky so rows remain identifiable while scrolling. */}
             <thead className="text-zinc-500">
               <tr className="border-b border-zinc-800">
-                <th className="py-2 pr-3 font-medium">来源设备</th>
+                <th className="sticky left-0 z-10 bg-zinc-900 py-2 pr-3 font-medium">来源设备</th>
                 <th className="py-2 pr-3 font-medium">目标</th>
-                <th className="py-2 pr-3 font-medium">协议</th>
-                <th className="py-2 pr-3 font-medium">入站</th>
-                <th className="py-2 pr-3 font-medium">出口链</th>
+                <th className="hidden py-2 pr-3 font-medium sm:table-cell">协议</th>
+                <th className="hidden py-2 pr-3 font-medium md:table-cell">入站</th>
+                <th className="hidden py-2 pr-3 font-medium lg:table-cell">出口链</th>
                 <th className="py-2 pr-3 text-right font-medium">上行</th>
                 <th className="py-2 pr-3 text-right font-medium">下行</th>
-                <th className="py-2 pr-3 text-right font-medium">累计 ↑/↓</th>
-                <th className="py-2 pr-3 text-right font-medium">已建立</th>
-                <th className="py-2 font-medium"></th>
+                <th className="hidden py-2 pr-3 text-right font-medium md:table-cell">累计 ↑/↓</th>
+                <th className="hidden py-2 pr-3 text-right font-medium sm:table-cell">已建立</th>
+                <th className="py-2 pr-3 text-right font-medium">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -287,19 +296,19 @@ export default function LiveConnectionsPage({
               )}
               {conns.map((c) => (
                 <tr key={c.id} className="border-b border-zinc-800/60 last:border-0">
-                  <td className="py-1.5 pr-3 font-mono text-zinc-300">{c.source}</td>
+                  <td className="sticky left-0 z-10 bg-zinc-900 py-1.5 pr-3 font-mono text-zinc-300">{c.source}</td>
                   <td className="max-w-56 truncate py-1.5 pr-3 font-mono text-zinc-300" title={c.dest}>
                     {c.dest}
                   </td>
-                  <td className="py-1.5 pr-3 text-zinc-500">{c.network}</td>
-                  <td className="py-1.5 pr-3 font-mono text-xs text-indigo-300">{c.inboundTag || "-"}</td>
-                  <td className="py-1.5 pr-3 font-mono text-xs text-zinc-400">{c.chains.join(" → ") || "-"}</td>
+                  <td className="hidden py-1.5 pr-3 text-zinc-500 sm:table-cell">{c.network}</td>
+                  <td className="hidden py-1.5 pr-3 font-mono text-xs text-indigo-300 md:table-cell">{c.inboundTag || "-"}</td>
+                  <td className="hidden py-1.5 pr-3 font-mono text-xs text-zinc-400 lg:table-cell">{c.chains.join(" → ") || "-"}</td>
                   <td className="py-1.5 pr-3 text-right font-mono text-emerald-400">{fmtRate(c.upBps)}</td>
                   <td className="py-1.5 pr-3 text-right font-mono text-sky-400">{fmtRate(c.downBps)}</td>
-                  <td className="py-1.5 pr-3 text-right font-mono text-zinc-500">
+                  <td className="hidden py-1.5 pr-3 text-right font-mono text-zinc-500 md:table-cell">
                     {fmtBytes(c.upTotal)} / {fmtBytes(c.downTotal)}
                   </td>
-                  <td className="py-1.5 pr-3 text-right font-mono text-zinc-500">{fmtDuration(c.start, nowMs)}</td>
+                  <td className="hidden py-1.5 pr-3 text-right font-mono text-zinc-500 sm:table-cell">{fmtDuration(c.start, nowMs)}</td>
                   <td className="py-1.5 text-right">
                     <button
                       className="btn-ghost text-xs text-red-400 hover:text-red-300"

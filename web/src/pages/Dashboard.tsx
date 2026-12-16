@@ -255,7 +255,7 @@ export default function DashboardPage() {
       <div className="card">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-medium text-zinc-300">近 30 天流量趋势</h2>
-          <a href="#/traffic" className="text-xs text-indigo-400 hover:underline">流量统计 →</a>
+          <a href="#/traffic" className="inline-flex min-h-10 items-center text-xs text-indigo-400 hover:underline">流量统计 →</a>
         </div>
         <div className="mb-2 flex items-baseline gap-4 text-xs text-zinc-500">
           <span>合计 <b className="text-zinc-100">{fmtBytes(trendUp + trendDown)}</b></span>
@@ -289,7 +289,7 @@ export default function DashboardPage() {
         <div className="card xl:col-span-2">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-medium text-zinc-300">服务器实时概览</h2>
-            <a href="#/monitor/live" className="text-xs text-indigo-400 hover:underline">
+            <a href="#/monitor/live" className="inline-flex min-h-10 items-center text-xs text-indigo-400 hover:underline">
               实时连接 →
             </a>
           </div>
@@ -307,7 +307,7 @@ export default function DashboardPage() {
                       <span className="flex items-center gap-1">
                         {isDrifted && (
                           /* HYPE-109: the drift marker itself jumps to the detail page. */
-                          <a href={`#/servers/${s.serverId}`} className="badge-red hover:underline" title="凭证已变更但配置未重新下发，点击进入服务器详情处理">
+                          <a href={`#/servers/${s.serverId}`} className="badge-red px-1.5 py-1 hover:underline" title="凭证已变更但配置未重新下发，点击进入服务器详情处理">
                             配置滞后
                           </a>
                         )}
@@ -335,7 +335,7 @@ export default function DashboardPage() {
         <div className="card">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-medium text-zinc-300">本机代理</h2>
-            <a href="#/egress" className="text-xs text-indigo-400 hover:underline">
+            <a href="#/egress" className="inline-flex min-h-10 items-center text-xs text-indigo-400 hover:underline">
               本机代理设置 →
             </a>
           </div>
@@ -404,7 +404,7 @@ export default function DashboardPage() {
       <div className="card">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-sm font-medium text-zinc-300">最近动态</h2>
-          <a href="#/settings/audit" className="text-xs text-indigo-400 hover:underline">全部审计 →</a>
+          <a href="#/settings/audit" className="inline-flex min-h-10 items-center text-xs text-indigo-400 hover:underline">全部审计 →</a>
         </div>
         {audit.length === 0 ? (
           <div className="text-sm text-zinc-500">暂无记录。</div>

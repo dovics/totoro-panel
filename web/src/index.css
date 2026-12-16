@@ -109,6 +109,10 @@ body {
 .btn-ghost,
 .btn-danger {
   @apply inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  /* HYPE-115 M3-3: ≥40px tap height on touch-first widths (at sm+ the
+     compact py-1.5 rhythm returns). All control heights funnel through this
+     base class, so the touch rule only needs to live here once. */
+  @apply min-h-10 sm:min-h-0;
 }
 
 .btn-primary {
@@ -125,6 +129,8 @@ body {
 
 .input {
   @apply w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-indigo-500;
+  /* HYPE-115 M3-3: touch-height on small screens, compact from sm up. */
+  @apply min-h-10 sm:min-h-0;
 }
 
 .label {

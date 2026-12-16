@@ -57,7 +57,7 @@ export default function MonitorPage({
             <button
               key={t.key}
               onClick={() => switchTab(t.key)}
-              className={`rounded-md px-3 py-1.5 text-sm ${
+              className={`inline-flex min-h-10 items-center rounded-md px-3 text-sm ${
                 tab === t.key
                   ? "bg-indigo-600/30 text-indigo-200"
                   : "text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
@@ -67,10 +67,10 @@ export default function MonitorPage({
             </button>
           ))}
         </div>
-        <label className="flex items-center gap-2 text-xs text-zinc-500">
+        <label className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
           实例
           <select
-            className="input w-52"
+            className="input w-full sm:w-52"
             value={serverId}
             onChange={(e) => setServerId(e.target.value)}
           >
