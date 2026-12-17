@@ -2,83 +2,8 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { BootstrapProgress, ServerDrift } from "../api";
 import { useServers, TestBadge, type ServerRow } from "../servers";
-
-/** Full-screen guided setup shown until the first admin account exists. */
-export function SetupWizard({ onDone }: { onDone: () => void }) {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (password !== confirm) {
-      setError("两次输入的密码不一致");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      await api.setup(username, password);
-      onDone();
-    } catch (err) {
-      setError((err as Error).message || "初始化失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="flex min-h-screen items-center justify-center px-4">
-      <form onSubmit={submit} className="card w-full max-w-md space-y-4">
-        <div>
-          <div className="flex items-center gap-2 text-xl font-semibold">
-            <span>🍥</span>
-            <span>Totoro Panel</span>
-          </div>
-          <h1 className="mt-3 text-base font-medium text-zinc-200">首次使用，创建管理员账号</h1>
-          <p className="mt-1 text-sm text-zinc-500">
-            该账号将用于登录面板。密码至少 8 位。
-          </p>
-        </div>
-        <div>
-          <label className="label">用户名</label>
-          <input
-            className="input"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="3-32 位字母数字或 _.-"
-            autoFocus
-          />
-        </div>
-        <div>
-          <label className="label">密码</label>
-          <input
-            className="input"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="至少 8 位"
-          />
-        </div>
-        <div>
-          <label className="label">确认密码</label>
-          <input
-            className="input"
-            type="password"
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-          />
-        </div>
-        {error && <div className="text-sm text-red-400">{error}</div>}
-        <button className="btn-primary w-full justify-center" disabled={busy}>
-          {busy ? "创建中…" : "创建并进入面板"}
-        </button>
-      </form>
-    </div>
-  );
-}
+import { useConfirm, Skeleton, EmptyState } from "../components/ui";
+import { BrandMark, IconCheck, IconCross, IconWarn } from "../components/icons";
 
 type Draft = {
   name: string;
@@ -330,7 +255,9 @@ function BootstrapWizard({
           <div className="space-y-2">
             {steps.map((s) => (
               <div key={s.step} className="flex items-start gap-2 text-sm">
-                <span className={s.ok ? "text-emerald-400" : "text-red-400"}>{s.ok ? "✓" : "✗"}</span>
+                <span className={s.ok ? "text-emerald-400" : "text-red-400"}>
+                  {s.ok ? <IconCheck /> : <IconCross />}
+                </span>
                 <div className="min-w-0">
                   <span className="text-zinc-300">{stepLabel(s.step)}</span>
                   <span className="ml-2 break-all text-xs text-zinc-500">{s.detail}</span>
@@ -368,6 +295,8 @@ function BootstrapWizard({
 
 export default function ServersPage() {
   const { servers, error, loading, refresh } = useServers();
+  // HYPE-116 M4-2: destructive actions go through the shared ConfirmDialog.
+  const confirm = useConfirm();
   // HYPE-106: the servers API only returns SSH rows — the local proxy is a
   // runtime instance behind the 本机代理 page, never a list entry.
   const [showForm, setShowForm] = useState(false);
@@ -460,7 +389,15 @@ export default function ServersPage() {
   };
 
   const doDelete = async (s: ServerRow) => {
-    if (!confirm(`确定删除服务器「${s.name}」？`)) return;
+    const ok = await confirm({
+      title: `删除服务器「${s.name}」`,
+      message: "该服务器上的节点与用户凭证配置将从面板中移除；服务器侧已部署的 sing-box 不受影响。",
+      confirmLabel: "删除",
+      tone: "danger",
+      requireText: s.name,
+      requireTextHint: `输入实例名「${s.name}」以确认删除`,
+    });
+    if (!ok) return;
     try {
       await api.deleteServer(s.id);
       refresh();
@@ -516,6 +453,12 @@ export default function ServersPage() {
           + 添加服务器
         </button>
       </div>
+      {/* HYPE-116: the brand row sits below the header so the SVG mark (no
+          emoji) stays on the page without breaking the title rhythm. */}
+      <div className="flex items-center gap-2">
+        <BrandMark className="h-7 w-7" />
+        <span className="text-sm font-semibold text-zinc-200">Totoro Panel</span>
+      </div>
 
       {message && (
         <div className={`card break-all font-mono text-xs ${message.kind === "ok" ? "text-emerald-400" : "text-red-400"}`}>
@@ -523,7 +466,14 @@ export default function ServersPage() {
         </div>
       )}
       {error && <div className="card text-sm text-red-400">{error}</div>}
-      {loading && <div className="card text-zinc-500">加载中…</div>}
+      {loading && (
+        <div className="card space-y-2">
+          {/* HYPE-116 M4-2: skeleton instead of the bare 加载中… line */}
+          <Skeleton className="h-4 w-1/3" />
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-4 w-1/2" />
+        </div>
+      )}
 
       {!loading && (
         <div className="space-y-3">
@@ -556,8 +506,11 @@ export default function ServersPage() {
                     {s.publicHost ? ` · 出口 ${s.publicHost}` : ""}
                   </p>
                   {["127.0.0.1", "::1", "localhost"].includes((s.publicHost || "").trim().toLowerCase()) && (
-                    <p className="mt-1 text-xs text-amber-400">
-                      ⚠ 出口地址为 127.0.0.1：该实例名下节点在客户端侧不可连。若面板跑在服务器本机，请把「客户端出口地址」改为真实公网 IP；否则不要把该实例的节点勾给订阅用户。
+                    <p className="mt-1 flex items-start gap-1 text-xs text-amber-400">
+                      <IconWarn className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        出口地址为 127.0.0.1：该实例名下节点在客户端侧不可连。若面板跑在服务器本机，请把「客户端出口地址」改为真实公网 IP；否则不要把该实例的节点勾给订阅用户。
+                      </span>
                     </p>
                   )}
                   {s.type === "ssh" && s.authMode !== "ssh-config" && (
@@ -609,7 +562,11 @@ export default function ServersPage() {
             </div>
           ))}
           {servers.length === 0 && !loading && (
-            <div className="card text-zinc-500">还没有远程服务器，点击右上角添加。面板本机的 sing-box 在「本机代理」页管理。</div>
+            <EmptyState
+              title="还没有远程服务器"
+              hint="添加成员的 SSH 服务器后，面板会在其上部署并托管 sing-box；面板本机的 sing-box 在「本机代理」页管理。"
+              action={{ label: "添加服务器", onClick: () => setShowForm(true) }}
+            />
           )}
         </div>
       )}

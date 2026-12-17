@@ -3,6 +3,8 @@ import { api } from "./api";
 import ErrorBoundary from "./ErrorBoundary";
 import { useTheme, THEME_OPTIONS } from "./theme";
 import { ThemeIcon } from "./components/ThemeIcon";
+import { ConfirmHost, Skeleton, ToastHost } from "./components/ui";
+import { BrandMark } from "./components/icons";
 import LoginPage from "./pages/Login";
 import DashboardPage from "./pages/Dashboard";
 import ServersPage from "./pages/Servers";
@@ -255,7 +257,10 @@ export default function App() {
 
   if (authed === null) {
     return (
-      <div className="flex h-screen items-center justify-center text-zinc-500">加载中…</div>
+      <div className="flex h-screen items-center justify-center text-zinc-500">
+        {/* HYPE-116 M4-2: skeleton instead of the bare 加载中… line */}
+        <Skeleton className="h-6 w-32" />
+      </div>
     );
   }
 
@@ -270,6 +275,10 @@ export default function App() {
 
   return (
     <div className="min-h-screen">
+      {/* HYPE-116 M4-2: app-level hosts — ConfirmDialog for useConfirm() and
+          the toast stack for toast(). Mounted once, above every page. */}
+      <ConfirmHost />
+      <ToastHost />
       {/* HYPE-115 M3-1: mobile top bar — brand, current page, theme, hamburger. */}
       <header
         data-mobile-topbar
@@ -287,6 +296,7 @@ export default function App() {
           <MenuIcon open={navOpen} />
         </button>
         <div className="flex min-w-0 flex-1 items-center gap-2 px-1 font-semibold text-zinc-100">
+          <BrandMark className="h-5 w-5 shrink-0" />
           <span className="shrink-0">Totoro Panel</span>
           <span className="truncate text-sm font-normal text-zinc-500">
             · {ROUTE_LABELS[route]}
@@ -316,6 +326,8 @@ export default function App() {
           }`}
         >
           <div className="hidden items-center gap-2 border-b border-zinc-800 px-5 py-4 font-semibold lg:flex">
+            {/* HYPE-116 M4-3: inline SVG brand mark (was plain text). */}
+            <BrandMark className="h-6 w-6" />
             <span>Totoro Panel</span>
           </div>
           <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-4">

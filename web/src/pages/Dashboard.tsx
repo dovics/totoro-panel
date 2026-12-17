@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type AuditEntry, type ConfigDriftResponse, type DashboardLiveRow, type LocalEgressStatus, type LocalLiveStatus, type TrafficOverviewRow } from "../api";
-import { fmtBytes, fmtRate } from "./LiveConnections";
+import { fmtBytes, fmtRate } from "../lib/format";
 import { LineChart, useRateHistory } from "../components/charts";
 import { fmtAxisRate } from "../components/charts/types";
+import { IconCheck, IconCross, IconWarn } from "../components/icons";
+import { Skeleton } from "../components/ui";
 
 type PlatformInfo = { version: string; node: string; bun: string | null; uptimeSec: number };
 
@@ -14,12 +16,12 @@ const TUNNEL_LABEL: Record<string, { cls: string; text: string }> = {
 };
 
 /** Chain-target display for the local proxy card (mirrors the Egress page). */
-function chainLabel(status: LocalEgressStatus): { text: string; cls: string } {
-  if (!status.enabled) return { text: "未启用", cls: "text-zinc-500" };
-  if (status.chain === null) return { text: "未配置（直连）", cls: "text-amber-400" };
+function chainLabel(status: LocalEgressStatus): { text: string; cls: string; icon: "ok" | "err" | null } {
+  if (!status.enabled) return { text: "未启用", cls: "text-zinc-500", icon: null };
+  if (status.chain === null) return { text: "未配置（直连）", cls: "text-amber-400", icon: null };
   return status.chain.ok
-    ? { text: `✓ ${status.chain.tag}`, cls: "text-emerald-400" }
-    : { text: `✗ ${status.chain.reason}`, cls: "text-red-400" };
+    ? { text: status.chain.tag ?? "", cls: "text-emerald-400", icon: "ok" as const }
+    : { text: status.chain.reason ?? "", cls: "text-red-400", icon: "err" as const };
 }
 
 /** Fill missing days with zero rows so the trend chart spans exactly 30 days. */
@@ -179,14 +181,15 @@ export default function DashboardPage() {
       <h1 className="text-lg font-semibold">仪表盘</h1>
       {egressDegraded && (
         <div className="rounded-xl border border-amber-900/60 bg-amber-950/40 p-4 text-sm text-amber-300">
-          ⚠ 本机代理已降级为 direct：{egressDegraded}。发往本机混合端口的代理流量正直接从面板主机出网，不经代理节点。请在{" "}
+          <IconWarn className="mr-1.5 inline h-3.5 w-3.5" />本机代理已降级为 direct：{egressDegraded}。发往本机混合端口的代理流量正直接从面板主机出网，不经代理节点。请在{" "}
           <a href="#/egress" className="underline hover:text-amber-200">本机代理</a>{" "}页修复链路目标或重新应用配置。
         </div>
       )}
       {drifted.length > 0 && (
         <div className="rounded-xl border border-red-900/60 bg-red-950/40 p-4">
           <div className="text-sm font-medium text-red-300">
-            ⚠ {drifted.length} 台服务器的配置可能滞后于最新凭证变更
+            <IconWarn className="mr-1.5 inline h-3.5 w-3.5" />
+            {drifted.length} 台服务器的配置可能滞后于最新凭证变更
           </div>
           <p className="mt-1 text-xs text-red-400/80">
             以下服务器上有用户的凭证在最近一次成功下发之后又被修改，正在运行的 sing-box 可能仍持有旧凭证，代理链路会认证失败。请进入服务器页重新下发配置。
@@ -342,7 +345,14 @@ export default function DashboardPage() {
           {(() => {
             const st = localLive?.status;
             const live = localLive?.live ?? null;
-            if (!st) return <div className="text-sm text-zinc-500">加载中…</div>;
+            if (!st)
+              return (
+                <div className="space-y-2">
+                  {/* HYPE-116 M4-2: skeleton instead of the bare 加载中… line */}
+                  <Skeleton className="h-4 w-2/3" />
+                  <Skeleton className="h-4 w-1/2" />
+                </div>
+              );
             if (!st.enabled && !st.running) {
               return (
                 <div className="text-sm text-zinc-500">
@@ -372,7 +382,11 @@ export default function DashboardPage() {
                   </div>
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="text-xs text-zinc-500">链路目标</span>
-                    <span className={`font-mono ${chainLabel(st).cls}`}>{chainLabel(st).text}</span>
+                    <span className={`inline-flex items-center gap-1 font-mono ${chainLabel(st).cls}`}>
+                      {chainLabel(st).icon === "ok" && <IconCheck className="h-3 w-3" />}
+                      {chainLabel(st).icon === "err" && <IconCross className="h-3 w-3" />}
+                      {chainLabel(st).text}
+                    </span>
                   </div>
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="text-xs text-zinc-500">实时速率</span>

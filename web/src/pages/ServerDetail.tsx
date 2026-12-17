@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type Server } from "../api";
 import RemoteServerPage from "./RemoteServer";
 import ServerNodesSection from "./ServerNodes";
+import { Skeleton } from "../components/ui";
 
 /**
  * Detail route for a single SSH server (#/servers/:id). HYPE-113: overview
@@ -45,7 +46,14 @@ export default function ServerDetail({ serverId }: { serverId: string }) {
         ← 返回服务器列表
       </a>
       {error && <div className="card text-sm text-red-400">{error}</div>}
-      {!error && loading && <div className="card text-zinc-500">加载中…</div>}
+      {!error && loading && (
+        <div className="card space-y-2">
+          {/* HYPE-116 M4-2: skeleton instead of the bare 加载中… line */}
+          <Skeleton className="h-4 w-1/3" />
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-4 w-1/2" />
+        </div>
+      )}
       {server && (
         <>
           <section id="overview">

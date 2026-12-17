@@ -1,13 +1,16 @@
 import { useRef, useState } from "react";
 import { api } from "../../api";
-import type { ReactNode } from "react";
+import { useConfirm } from "../../components/ui";
+import BackupDbCard from "../../components/SettingsBackupDb";
 
 /**
  * 备份恢复 tab: config export/import (from the standalone 备份恢复 page)
  * merged with the SQLite snapshot card that used to live on the settings
  * front page, so all backup/restore entry points sit in one place.
  */
-export default function BackupSection({ dbCard }: { dbCard: ReactNode }) {
+export default function BackupSection() {
+  // HYPE-116 M4-2: native confirm() replaced by the shared ConfirmDialog.
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [pendingPayload, setPendingPayload] = useState<unknown>(null);
@@ -52,13 +55,15 @@ export default function BackupSection({ dbCard }: { dbCard: ReactNode }) {
 
   const doImport = async (mode: "merge" | "replace") => {
     if (!pendingPayload) return;
-    if (
-      mode === "replace" &&
-      !confirm(
-        "替换模式将清空当前全部代理配置（服务器/节点/用户/快照），再用备份内容恢复。此操作不可撤销，确定继续？",
-      )
-    )
-      return;
+    if (mode === "replace") {
+      const ok = await confirm({
+        title: "替换模式导入",
+        message: "替换模式将清空当前全部代理配置（服务器/节点/用户/快照），再用备份内容恢复。此操作不可撤销，确定继续？",
+        confirmLabel: "清空并恢复",
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
     setBusy(true);
     setMessage(null);
     try {
@@ -129,7 +134,7 @@ export default function BackupSection({ dbCard }: { dbCard: ReactNode }) {
           )}
         </div>
 
-        {dbCard}
+        <BackupDbCard />
       </div>
 
       {message && (

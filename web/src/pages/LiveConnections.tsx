@@ -1,59 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type LiveConnection, type LiveConnectionsReply } from "../api";
-
+import { fmtBytes, fmtDuration, fmtRate } from "../lib/format";
+import { TUNNEL_BADGE, TunnelBadge } from "../components/TunnelBadge";
 /**
  * Realtime connection viewer (M3-1): every active connection on the
  * selected server — source device, destination, per-connection rates,
  * duration and the outbound chain. Supports filtering and killing a
  * connection (audited DELETE through the panel → SSH tunnel → Clash API).
+ * HYPE-116 M4-1: fmt* helpers and the tunnel badge table now live in
+ * lib/format + components/TunnelBadge (were duplicated in three pages).
  */
-
-export function fmtRate(bps: number): string {
-  if (!bps || bps < 1) return "0 B/s";
-  const units = ["B/s", "KB/s", "MB/s", "GB/s"];
-  let v = bps;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i += 1;
-  }
-  return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
-}
-
-export function fmtBytes(bytes: number): string {
-  if (!bytes) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let v = bytes;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i += 1;
-  }
-  return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
-}
-
-function fmtDuration(startIso: string, nowMs: number): string {
-  const ms = Math.max(0, nowMs - new Date(startIso).getTime());
-  const s = Math.floor(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m${s % 60}s`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h${m % 60}m`;
-  return `${Math.floor(h / 24)}d${h % 24}h`;
-}
-
-const TUNNEL_BADGE: Record<string, { cls: string; label: string }> = {
-  connected: { cls: "badge-green", label: "隧道已连接" },
-  connecting: { cls: "badge-amber", label: "隧道连接中" },
-  reconnecting: { cls: "badge-amber", label: "隧道重连中" },
-  error: { cls: "badge-red", label: "隧道错误" },
-};
 
 export default function LiveConnectionsPage({
   servers,
   fixedServerId = null,
   embedded = false,
+  toolbar = true,
+  filter: filter_,
+  onFilterChange,
+  reconnectSignal = 0,
 }: {
   servers: { id: string; name: string; type: string }[];
   /** HYPE-110: when embedded in 运营监控, the instance selector lives in the
@@ -61,14 +26,32 @@ export default function LiveConnectionsPage({
   fixedServerId?: string | null;
   /** Hide the page header (title + tunnel badge) when embedded. */
   embedded?: boolean;
+  /** HYPE-116 M4-4: when embedded in Monitor with toolbar={false}, this
+   *  page's own inner toolbar (badge + filter + reconnect row) is dropped —
+   *  Monitor's shared strip owns the instance filter and hoists the
+   *  filter input and reconnect button; incrementing reconnectSignal
+   *  triggers a tunnel rebuild. */
+  toolbar?: boolean;
+  /** Hoisted state for the toolbar={false} embedded mode. */
+  filter?: string;
+  onFilterChange?: (v: string) => void;
+  reconnectSignal?: number;
 }) {
   const sshServers = useMemo(() => servers.filter((s) => s.type === "ssh"), [servers]);
   const [serverId, setServerId] = useState<string>(fixedServerId ?? "");
   const [data, setData] = useState<LiveConnectionsReply | null>(null);
-  const [filter, setFilter] = useState("");
+  const [localFilter, setLocalFilter] = useState("");
   const [busyConn, setBusyConn] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const wsRef = useRef<WebSocket | null>(null);
+
+  // HYPE-116 M4-4: in the hoisted (toolbar={false}) embedded mode the filter
+  // text lives in Monitor's shared strip; otherwise keep local state.
+  const filter = filter_ ?? localFilter;
+  const setFilter = (v: string) => {
+    setLocalFilter(v);
+    onFilterChange?.(v);
+  };
 
   const activeId = fixedServerId || serverId || sshServers[0]?.id || "";
 
@@ -83,6 +66,12 @@ export default function LiveConnectionsPage({
     },
     [],
   );
+
+  // HYPE-116 M4-4: honor the hoisted 重连隧道 button in Monitor's shared strip.
+  useEffect(() => {
+    if (reconnectSignal > 0 && activeId) void ensure(activeId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reconnectSignal]);
 
   // JSON polling as the baseline data path (WS upgrades on top when open).
   useEffect(() => {
@@ -166,7 +155,6 @@ export default function LiveConnectionsPage({
   };
 
   const tunnel = data?.tunnel;
-  const badge = tunnel ? TUNNEL_BADGE[tunnel.status] ?? { cls: "badge-gray", label: tunnel.status } : null;
 
   return (
     <div className="space-y-4">
@@ -175,7 +163,7 @@ export default function LiveConnectionsPage({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 flex-wrap items-center gap-3">
               <h1 className="text-lg font-semibold">实时连接</h1>
-              {badge && <span className={badge.cls}>{badge.label}</span>}
+              <TunnelBadge tunnel={tunnel} cfg={TUNNEL_BADGE} />
               {tunnel?.lastError && (
                 <span className="max-w-full truncate text-xs text-red-400" title={tunnel.lastError}>
                   {tunnel.lastError}
@@ -211,9 +199,12 @@ export default function LiveConnectionsPage({
           </div>
         </div>
       )}
-      {embedded && (
+      {/* HYPE-116 M4-4: the embedded inner toolbar only renders when the
+          host page did not opt out (Monitor passes toolbar={false} and owns
+          filter + reconnect in its shared strip). */}
+      {embedded && toolbar && (
         <div className="flex flex-wrap items-center gap-3">
-          {badge && <span className={badge.cls}>{badge.label}</span>}
+          <TunnelBadge tunnel={tunnel} cfg={TUNNEL_BADGE} />
           {tunnel?.lastError && (
             <span className="max-w-full truncate text-xs text-red-400" title={tunnel.lastError}>
               {tunnel.lastError}

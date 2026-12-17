@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type Inbound, type ProxyUser, type Server } from "../api";
+import { fmtBytes } from "../lib/format";
+import { useConfirm, EmptyState } from "../components/ui";
 
 /**
  * 用户管理区块。HYPE-113: 用户不再有独立页面/Tab — 作为「订阅」页
@@ -11,19 +13,9 @@ import { api, type Inbound, type ProxyUser, type Server } from "../api";
 /** Loopback addresses that can never work in a client subscription. */
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 
-function fmtBytes(n: number): string {
-  if (!n) return "不限";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let v = n;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;
-}
-
 export default function UsersSection() {
+  // HYPE-116 M4-2: native confirm() replaced by the shared ConfirmDialog.
+  const confirm = useConfirm();
   const [users, setUsers] = useState<ProxyUser[]>([]);
   const [inbounds, setInbounds] = useState<Inbound[]>([]);
   const [servers, setServers] = useState<Server[]>([]);
@@ -136,13 +128,27 @@ export default function UsersSection() {
   };
 
   const remove = async (u: ProxyUser) => {
-    if (!confirm(`确认删除用户 ${u.username}？其所有凭证将被删除。`)) return;
+    const ok = await confirm({
+      title: `删除用户 ${u.username}`,
+      message: "该用户的所有凭证将被删除；客户端订阅与节点授权立即失效。",
+      confirmLabel: "删除",
+      tone: "danger",
+      requireText: u.username,
+      requireTextHint: `输入用户名「${u.username}」以确认删除`,
+    });
+    if (!ok) return;
     await api.deleteUser(u.id);
     refresh();
   };
 
   const rotate = async (u: ProxyUser, inboundId: string) => {
-    if (!confirm("确认重新生成该凭证？旧凭证立即失效。")) return;
+    const ok = await confirm({
+      title: "重新生成凭证",
+      message: "确认重新生成该凭证？旧凭证立即失效。",
+      confirmLabel: "重新生成",
+      tone: "danger",
+    });
+    if (!ok) return;
     setRotateNote(null);
     const res = await api.rotate(u.id, inboundId);
     const r = res.resync;
@@ -310,7 +316,11 @@ export default function UsersSection() {
 
       <div className="space-y-3">
         {users.length === 0 && (
-          <div className="card text-center text-zinc-500">还没有用户，点击右上角「新建用户」</div>
+          <EmptyState
+            title="还没有用户"
+            hint="创建用户后即可签发订阅，成员用订阅链接把节点导入客户端。"
+            action={{ label: "新建用户", onClick: () => setShowForm(true) }}
+          />
         )}
         {users.map((u) => (
           <div key={u.id} className="card">
@@ -323,7 +333,7 @@ export default function UsersSection() {
                 </span>
               )}
               <span className="text-xs text-zinc-500">
-                配额 {fmtBytes(u.quotaBytes)}
+                配额 {u.quotaBytes > 0 ? fmtBytes(u.quotaBytes) : "不限"}
                 {u.quotaReset !== "none" && `（${u.quotaReset === "daily" ? "每日" : "每月"}重置）`}
               </span>
               {u.note && <span className="text-xs text-zinc-500">备注：{u.note}</span>}

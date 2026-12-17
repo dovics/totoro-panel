@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Totoro Panel</title>
+    <!-- HYPE-116 M4-3: brand favicon + PWA icons (inline SVG, same drawing
+         as the in-app BrandMark). theme-color matches the app's dark base. -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/icon-192.svg" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/icon-192.svg" />
+    <meta name="theme-color" content="#09090b" />
     <script>
       // HYPE-113: preset the theme class before first paint (no flash).
       // Keep in sync with web/src/theme.ts — same storage key, same fallback.

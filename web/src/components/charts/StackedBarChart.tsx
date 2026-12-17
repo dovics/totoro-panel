@@ -1,4 +1,4 @@
-import { fmtBytes } from "../../pages/LiveConnections";
+import { fmtBytes } from "../../lib/format";
 import { dayLabel } from "./types";
 import { useChartHover } from "./useChartHover";
 

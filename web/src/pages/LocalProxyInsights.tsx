@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type LiveSnapshot } from "../api";
-import { fmtBytes, fmtRate } from "./LiveConnections";
+import { fmtBytes, fmtDuration, fmtRate } from "../lib/format";
 
 /**
  * Local-proxy traffic insights (HYPE-105): consume the same per-server
@@ -279,15 +279,4 @@ function InsightTable({
       )}
     </div>
   );
-}
-
-function fmtDuration(startIso: string, nowMs: number): string {
-  const ms = Math.max(0, nowMs - new Date(startIso).getTime());
-  const s = Math.floor(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m${s % 60}s`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h${m % 60}m`;
-  return `${Math.floor(h / 24)}d${h % 24}h`;
 }

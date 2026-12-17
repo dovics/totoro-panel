@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type ImportPlan, type ImportPlanInbound, type ImportPreviewReply } from "../api";
+import { IconCheck, IconCross, IconWarn } from "./icons";
 
 /**
  * Remote config import (HYPE-97): read the live /etc/sing-box/config.json
@@ -163,8 +164,10 @@ export function ImportCard({ serverId, onImported }: { serverId: string; onImpor
         <h3 className="text-sm font-medium text-zinc-300">导入完成</h3>
         <ul className="mt-2 space-y-1 text-xs">
           {confirmed.steps.map((s, i) => (
-            <li key={i} className={s.ok ? "text-emerald-400" : "text-red-400"}>
-              {s.ok ? "✓" : "✗"} {s.detail}
+            <li key={i} className={`flex items-center gap-1.5 ${s.ok ? "text-emerald-400" : "text-red-400"}`}>
+              {/* HYPE-116 M4-3: inline SVG icons (was ✓ / ✗ text glyphs). */}
+              {s.ok ? <IconCheck className="h-3 w-3 shrink-0" /> : <IconCross className="h-3 w-3 shrink-0" />}
+              {s.detail}
             </li>
           ))}
         </ul>
@@ -362,7 +365,10 @@ function InboundReview(props: {
       {inb.warnings.length > 0 && (
         <ul className="mt-1.5 space-y-0.5 text-xs text-amber-400">
           {inb.warnings.map((w, i) => (
-            <li key={i}>⚠ {w}</li>
+            <li key={i} className="flex items-start gap-1">
+              <IconWarn className="mt-0.5 h-3 w-3 shrink-0" />
+              {w}
+            </li>
           ))}
         </ul>
       )}
@@ -404,8 +410,9 @@ function InboundReview(props: {
                     </span>
                     {u.possiblePanelUser && <span className="badge-amber">疑似旧面板用户</span>}
                     {u.warnings.map((w, i) => (
-                      <span key={i} className="text-amber-400">
-                        ⚠ {w}
+                      <span key={i} className="inline-flex items-center gap-1 text-amber-400">
+                        <IconWarn className="h-3 w-3 shrink-0" />
+                        {w}
                       </span>
                     ))}
                   </div>
