@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type SubFormat, type SubProfile, type SubRouteRule, type SubTokenRow } from "../api";
 import UsersSection from "./Users";
-import { useConfirm, toast } from "../components/ui";
+import { useConfirm, toast, EmptyState } from "../components/ui";
 
 /**
  * 订阅页 (HYPE-113) — 用户与订阅同页管理。
@@ -377,9 +377,6 @@ export default function SubsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">订阅</h2>
         <div className="hidden text-sm text-zinc-500 sm:block">用户凭证、订阅 Token 与分流档案同页管理（原「用户」页已并入）</div>
-        <button className="btn-primary" onClick={openNewProfile}>
-          ＋ 新建分流档案
-        </button>
       </div>
 
       {error && <div className="card text-sm text-red-400">{error}</div>}
@@ -391,58 +388,72 @@ export default function SubsPage() {
 
       {/* ---------- route profiles ---------- */}
       <div className="card space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="font-medium">分流档案</h3>
-          <span className="text-xs text-zinc-500">
-            订阅的路由规则模板；未绑定的订阅使用带「默认」标记的档案
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-medium">分流档案</h3>
+            <span className="text-xs text-zinc-500">
+              订阅的路由规则模板；未绑定的订阅使用带「默认」标记的档案
+            </span>
+          </div>
+          <button className="btn-primary" onClick={openNewProfile}>
+            ＋ 新建分流档案
+          </button>
         </div>
-        <div className="space-y-2">
-          {profiles.map((p) => (
-            <div key={p.id} className="rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium text-zinc-100">
-                  {p.name} {p.isDefault && <span className="badge badge-gray ml-1" title="默认档案">默认</span>}
-                  {p.builtin && <span className="badge badge-gray ml-1">内置</span>}
-                </span>
-                <span className="text-xs text-zinc-500">
-                  {p.routeRules.length} 条规则 → {p.finalOutbound}
-                  {p.options?.blockAds ? " · 广告拦截" : ""}
-                </span>
-                <span className="text-xs text-zinc-500">{p.tokenCount} 个订阅使用</span>
-                <div className="ml-auto flex gap-2">
-                  {!p.isDefault && (
-                    <button className="btn-ghost" onClick={() => makeDefault(p)}>
-                      设为默认
+        {profiles.length === 0 ? (
+          <EmptyState
+            title="还没有分流档案"
+            hint="分流档案决定订阅下发给客户端的分流规则（哪些直连、哪些走代理）。创建一个档案后，可在订阅 Token 上为它绑定使用。"
+            action={{ label: "＋ 新建分流档案", onClick: openNewProfile }}
+            bare
+          />
+        ) : (
+          <div className="space-y-2">
+            {profiles.map((p) => (
+              <div key={p.id} className="rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-zinc-100">
+                    {p.name} {p.isDefault && <span className="badge badge-gray ml-1" title="默认档案">默认</span>}
+                    {p.builtin && <span className="badge badge-gray ml-1">内置</span>}
+                  </span>
+                  <span className="text-xs text-zinc-500">
+                    {p.routeRules.length} 条规则 → {p.finalOutbound}
+                    {p.options?.blockAds ? " · 广告拦截" : ""}
+                  </span>
+                  <span className="text-xs text-zinc-500">{p.tokenCount} 个订阅使用</span>
+                  <div className="ml-auto flex gap-2">
+                    {!p.isDefault && (
+                      <button className="btn-ghost" onClick={() => makeDefault(p)}>
+                        设为默认
+                      </button>
+                    )}
+                    <button className="btn-ghost" onClick={() => openEditProfile(p)}>
+                      编辑
                     </button>
-                  )}
-                  <button className="btn-ghost" onClick={() => openEditProfile(p)}>
-                    编辑
-                  </button>
-                  {p.builtin && (
-                    <button className="btn-ghost" onClick={resetBuiltin}>
-                      恢复默认
-                    </button>
-                  )}
-                  {!p.builtin && (
-                    <button className="btn-danger" onClick={() => removeProfile(p)}>
-                      删除
-                    </button>
-                  )}
+                    {p.builtin && (
+                      <button className="btn-ghost" onClick={resetBuiltin}>
+                        恢复默认
+                      </button>
+                    )}
+                    {!p.builtin && (
+                      <button className="btn-danger" onClick={() => removeProfile(p)}>
+                        删除
+                      </button>
+                    )}
+                  </div>
                 </div>
+                {p.routeRules.length > 0 && (
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {p.routeRules.map((r, i) => (
+                      <span key={i} className="badge badge-gray font-mono text-[11px]">
+                        {r.match}:{r.value} → {r.outbound}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
-              {p.routeRules.length > 0 && (
-                <div className="mt-1 flex flex-wrap gap-1.5">
-                  {p.routeRules.map((r, i) => (
-                    <span key={i} className="badge badge-gray font-mono text-[11px]">
-                      {r.match}:{r.value} → {r.outbound}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* ---------- profile editor ---------- */}
