@@ -162,6 +162,25 @@ describe("navigation IA", () => {
     expect(users).not.toContain('location.hash');
   });
 
+  test("subs page keeps the new-profile action next to the profile card title and has an empty state", () => {
+    const subs = readFileSync(path.join(webDir, "pages", "Subs.tsx"), "utf8");
+    // the create button lives inside the 分流档案 card header, not the page header
+    const cardIdx = subs.indexOf('{/* ---------- route profiles ---------- */}');
+    const editorIdx = subs.indexOf('{/* ---------- profile editor ---------- */}');
+    expect(cardIdx).toBeGreaterThan(-1);
+    expect(editorIdx).toBeGreaterThan(cardIdx);
+    const card = subs.slice(cardIdx, editorIdx);
+    expect(card).toContain("＋ 新建分流档案");
+    expect(card).toContain("openNewProfile");
+    // empty profile list shows a guided empty state wired to the same action
+    expect(card).toContain("profiles.length === 0");
+    expect(card).toContain("<EmptyState");
+    expect(card).toContain("还没有分流档案");
+    // exactly one create entry in the page header (moved, not duplicated)
+    const header = subs.slice(0, cardIdx);
+    expect(header).not.toContain("新建分流档案");
+  });
+
   test("server detail hosts overview and nodes without tabs (HYPE-113)", () => {
     const detail = readFileSync(path.join(webDir, "pages", "ServerDetail.tsx"), "utf8");
     expect(detail).toContain("<RemoteServerPage");

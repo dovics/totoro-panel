@@ -162,13 +162,18 @@ export function EmptyState({
   title,
   hint,
   action,
+  bare = false,
 }: {
   title: string;
   hint?: string;
   action?: { label: string; onClick: () => void };
+  /** Skip the outer `.card` chrome when nested inside an existing card. */
+  bare?: boolean;
 }) {
   return (
-    <div className="card flex flex-col items-center justify-center gap-2 py-10 text-center">
+    <div
+      className={`${bare ? "" : "card "}flex flex-col items-center justify-center gap-2 py-10 text-center`}
+    >
       <div className="text-sm text-zinc-300">{title}</div>
       {hint && <p className="max-w-md text-xs text-zinc-500">{hint}</p>}
       {action && (
