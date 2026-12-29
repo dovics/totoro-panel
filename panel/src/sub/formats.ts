@@ -437,10 +437,42 @@ export function renderSingbox(payload: SubPayload, opts?: SubRouteOptions): { bo
     }
   }
 
+  // DNS must not rely on the client's local resolver for proxied domains:
+  // in a censored network the system DNS answers are poisoned, and a
+  // proxy connection dialed to the poisoned IP surfaces as a certificate
+  // mismatch (e.g. chatgpt.com -> a DreamHost IP serving a self-signed cert).
+  // Resolve proxied domains through an IP-literal DoH server routed over
+  // PROXY (the IP form avoids any bootstrap resolution loop), and keep the
+  // system resolver only for domains the profile routes direct.
+  const remoteDnsServer = {
+    tag: "remote",
+    type: "https",
+    server: "1.1.1.1",
+    server_port: 443,
+    path: "/dns-query",
+    tls: { enabled: true, server_name: "cloudflare-dns.com" },
+    detour: "PROXY",
+  };
+  const dnsRules: Array<Record<string, unknown>> = [];
+  for (const rule of plan.rules) {
+    if (rule.outbound === "block") continue;
+    const server = rule.outbound === "direct" ? "local" : "remote";
+    if (rule.match === "geosite") {
+      dnsRules.push({ rule_set: [geositeTag(rule.value)], action: "route", server });
+    } else if (rule.match === "domain_suffix" || rule.match === "domain" || rule.match === "domain_keyword") {
+      dnsRules.push({ [rule.match]: rule.value, action: "route", server });
+    }
+    // ip_cidr/geoip cannot classify a DNS query (no destination IP yet)
+  }
+  // mirror the route final: proxied traffic resolves remotely, direct-all
+  // profiles keep local resolution instead of leaking DNS to the proxy.
+  const dnsFinal = plan.final === "PROXY" ? "remote" : "local";
   const config = {
     log: { level: "info", timestamp: true },
     dns: {
-      servers: [{ tag: "local", type: "local" }],
+      servers: [{ tag: "local", type: "local" }, remoteDnsServer],
+      rules: dnsRules,
+      final: dnsFinal,
     },
     inbounds: [
       { type: "tun", tag: "tun-in", interface_name: "tun0", address: ["172.19.0.1/30"], auto_route: true, strict_route: true },
@@ -459,6 +491,10 @@ export function renderSingbox(payload: SubPayload, opts?: SubRouteOptions): { bo
       ],
       rule_set: ruleSets,
       final: plan.final,
+      // outbound server domains / anything needing a bootstrap lookup use
+      // the local resolver; remote DoH traffic itself goes through PROXY,
+      // so routing it via "remote" here would be circular.
+      default_domain_resolver: "local",
       auto_detect_interface: true,
     },
     experimental: {
@@ -470,7 +506,12 @@ export function renderSingbox(payload: SubPayload, opts?: SubRouteOptions): { bo
   if (tags.length === 0) {
     return {
       body: JSON.stringify(
-        { ...config, outbounds: [{ type: "direct", tag: "direct" }], route: { ...config.route, final: "direct", rule_set: [], rules: [{ ip_is_private: true, outbound: "direct" }] } },
+        {
+          ...config,
+          dns: { servers: [{ tag: "local", type: "local" }], rules: [], final: "local" },
+          outbounds: [{ type: "direct", tag: "direct" }],
+          route: { ...config.route, final: "direct", rule_set: [], rules: [{ ip_is_private: true, outbound: "direct" }] },
+        },
         null,
         2,
       ) + "\n",
