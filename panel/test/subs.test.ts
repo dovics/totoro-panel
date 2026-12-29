@@ -7,7 +7,14 @@ import { resetDb } from "./helpers";
 import { buildPayload, sniffFormat, qrPayloadFor, singboxImportLinkFor, subUrlFor } from "../src/routes/subs";
 import type { SubPayload } from "../src/sub/formats";
 import { renderClash, renderSingbox, renderV2ray, subUserInfo, subBaseOrigin } from "../src/sub/formats";
+import { resolveProfile } from "../src/sub/profile";
 import { encrypt } from "../src/lib/crypto";
+import { checkConfigFile } from "../src/singbox/apply";
+import { singBoxBin } from "../src/singbox/binary";
+import { realityKeypairLocal } from "../src/singbox/generate";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 process.env.TOTORO_MASTER_KEY = "test-sub-key";
 process.env.TOTORO_DATA_DIR = "./.tmp-test-data";
@@ -24,6 +31,17 @@ const restoreStatsMode = () => {
 };
 process.on("exit", restoreStatsMode);
 afterAll(restoreStatsMode);
+
+// config-shape tests can run without sing-box; the `sing-box check`
+// integration test only runs when a binary is resolvable (CI downloads one).
+const hasSingbox = (() => {
+  try {
+    singBoxBin();
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 // HYPE-114: TOTORO_PUBLIC_URL must not leak into other suites — every test
 // that touches it restores the original value (bun test runs in ONE process).
@@ -496,7 +514,7 @@ describe("subscription formats unit", () => {
     // legacy DNS server format (address) was removed in sing-box 1.14
     for (const s of parsed.dns.servers) {
       expect(s.address).toBeUndefined();
-      expect(s.type).toBe("local");
+      expect(["local", "https"]).toContain(s.type);
     }
     // legacy geosite route matcher (db removed in 1.12) becomes a rule_set ref
     const ruleSets = parsed.route.rule_set.map((rs: { tag: string }) => rs.tag);
@@ -510,6 +528,123 @@ describe("subscription formats unit", () => {
     // rule_set urls point at the sing-geosite rule-set branch (.srs binary)
     const cnSet = parsed.route.rule_set.find((rs: { tag: string }) => rs.tag === "geosite-cn");
     expect(cnSet.url).toBe("https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs");
+  });
+
+  test("singbox DNS: proxied domains resolve via remote DoH over PROXY, cn stays local", () => {
+    const { body } = renderSingbox({ nodes: [node], user });
+    const parsed = JSON.parse(body);
+    // remote encrypted DNS must use the PROXY outbound and an IP-literal
+    // server so bootstrapping never falls back to the poisoned local DNS.
+    const remote = parsed.dns.servers.find((s: { tag: string }) => s.tag === "remote");
+    expect(remote).toMatchObject({
+      type: "https",
+      server: "1.1.1.1",
+      server_port: 443,
+      path: "/dns-query",
+      detour: "PROXY",
+      tls: { enabled: true, server_name: "cloudflare-dns.com" },
+    });
+    // default resolution for everything not matched (www.gstatic.com, chatgpt.com…) goes remote
+    expect(parsed.dns.final).toBe("remote");
+    // geosite-cn (direct) resolves through the local resolver
+    expect(parsed.dns.rules).toContainEqual({
+      rule_set: ["geosite-cn"],
+      action: "route",
+      server: "local",
+    });
+    // bootstrap / rule-set / proxy-server hostnames use local, never the remote DoH
+    expect(parsed.route.default_domain_resolver).toBe("local");
+    // remote rule-sets still download through PROXY (no circular remote DoH bootstrap)
+    const cnSet = parsed.route.rule_set.find((rs: { tag: string }) => rs.tag === "geosite-cn");
+    expect(cnSet.download_detour).toBe("PROXY");
+  });
+
+  test("singbox DNS rules mirror custom profile domain rules", () => {
+    const profile = resolveProfile({
+      id: "p-dns",
+      name: "dns 测试",
+      routeRules: [
+        { match: "geosite", value: "cn", outbound: "direct" },
+        { match: "domain_suffix", value: ".internal", outbound: "direct" },
+        { match: "domain_keyword", value: "google", outbound: "PROXY" },
+        { match: "ip_cidr", value: "10.0.0.0/8", outbound: "direct" },
+      ],
+      finalOutbound: "PROXY",
+      options: {},
+    });
+    const { body } = renderSingbox({ nodes: [node], user }, { profile });
+    const parsed = JSON.parse(body);
+    expect(parsed.dns.rules).toEqual([
+      { rule_set: ["geosite-cn"], action: "route", server: "local" },
+      { domain_suffix: ".internal", action: "route", server: "local" },
+      { domain_keyword: "google", action: "route", server: "remote" },
+    ]);
+    expect(parsed.dns.final).toBe("remote");
+
+    // direct-all profiles must not leak DNS to the proxy: final falls back to local
+    const directAll = resolveProfile({
+      id: "p-direct",
+      name: "全局直连",
+      routeRules: [],
+      finalOutbound: "direct",
+      options: {},
+    });
+    const directParsed = JSON.parse(renderSingbox({ nodes: [node], user }, { profile: directAll }).body);
+    expect(directParsed.dns.final).toBe("local");
+  });
+
+  test("singbox DNS: empty node list degrades to a valid direct-only config", () => {
+    const { body } = renderSingbox({ nodes: [], user });
+    const parsed = JSON.parse(body);
+    expect(parsed.outbounds).toEqual([{ type: "direct", tag: "direct" }]);
+    expect(parsed.route.final).toBe("direct");
+    expect(parsed.route.rule_set).toEqual([]);
+    // no PROXY outbound exists → no PROXY-detoured DNS server or rule may remain
+    expect(parsed.dns).toEqual({
+      servers: [{ tag: "local", type: "local" }],
+      rules: [],
+      final: "local",
+    });
+    expect(parsed.route.default_domain_resolver).toBe("local");
+  });
+
+  test("singbox config passes sing-box check (when a binary is available)", async () => {
+    if (!hasSingbox) return;
+    const kp = realityKeypairLocal();
+    const realNode = {
+      inbound: {
+        ...inbound,
+        config: { realityPublicKey: kp.publicKey, serverName: "www.microsoft.com", shortIds: ["abcd"] },
+      },
+      credential: { uuid: "b831381d-6324-4d53-ad4f-8cda48b30811" },
+      host: "example.com",
+      username: "alice",
+    };
+    const profile = resolveProfile({
+      id: "p-check",
+      name: "check",
+      routeRules: [
+        { match: "geosite", value: "cn", outbound: "direct" },
+        { match: "domain_suffix", value: ".internal", outbound: "direct" },
+      ],
+      finalOutbound: "PROXY",
+      options: { blockAds: true },
+    });
+    const dir = mkdtempSync(path.join(os.tmpdir(), "totoro-sb-sub-"));
+    try {
+      for (const [name, cfg] of [
+        ["full", renderSingbox({ nodes: [realNode], user }, { profile }).body],
+        ["empty", renderSingbox({ nodes: [], user }).body],
+      ] as const) {
+        const file = path.join(dir, `${name}.json`);
+        writeFileSync(file, cfg);
+        const check = await checkConfigFile(file);
+        expect(check.error ?? "").toBe("");
+        expect(check.ok).toBe(true);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("v2ray base64 decodes to URI list", () => {
